@@ -80,6 +80,9 @@
   .progress { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 6px; }
   #bar { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   #status { font-size: 12px; color: var(--muted); }
+  #hftoken, .tok { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+  .tok { width: 60%; }
+  [hidden] { display: none !important; }
   select { width: 100%; font: inherit; font-size: 13px; padding: 6px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
   .link { font-size: 12px; color: var(--muted); background: none; border: 0; padding: 0; text-decoration: underline; }
   .gh { margin: auto 16px 14px; font-size: 12px; color: var(--muted); }
@@ -152,8 +155,18 @@
 </main>
 <aside class="right">
   <div class="side">
-    <h3>Model</h3>
-    <select id="model"></select>
+    <h3>Where the AI runs</h3>
+    <select id="where">
+      <option value="cloud">Hugging Face (no download)</option>
+      <option value="device">On this device (private, downloads a model)</option>
+    </select>
+    <div id="devicebox"><h3>Model</h3><select id="model"></select></div>
+    <div id="cloudbox" hidden>
+      <h3>Cloud model</h3><select id="cloudmodel"></select>
+      <h3>Hugging Face token</h3>
+      <input id="hftoken" type="password" placeholder="hf_…" autocomplete="off" spellcheck="false">
+      <div class="kv"><a id="tokenlink" target="_blank" rel="noopener">Get a free token</a> with the “Make calls to Inference Providers” permission. Stored only in this browser.</div>
+    </div>
     <h3>Memory</h3>
     <div id="memory" class="kv"></div>
     <h3>Tasks</h3>
@@ -162,7 +175,7 @@
     <div id="docs" class="kv"></div>
     <label class="upload">＋ Upload documents<input type="file" id="upload" multiple accept=".txt,.md,.markdown,.csv,.json,.html,.log"></label>
     <h3>Privacy</h3>
-    <div class="kv"><span id="dbmode"></span> Everything stays in this browser. Guardrails run on every message. <a href="./history.html">See history</a> · <button class="link" id="clear">Clear my data</button></div>
+    <div class="kv"><span id="dbmode"></span> <span id="privacy"></span> Guardrails run on every message. <a href="./history.html">See history</a> · <button class="link" id="clear">Clear my data</button></div>
   </div>
 </aside>
 <script type="module" src="./app.js"></script>

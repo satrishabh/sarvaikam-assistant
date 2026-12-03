@@ -3,6 +3,7 @@ import { makeTools, parseToolCalls, stripToolCalls, confirmAction, ACTION_TOOLS 
 import { Hooks, installGuardrails } from "./hooks.js";
 import { openStore } from "./db-client.js";
 import { formatContext } from "./store.js";
+import { createCloudEngine, CLOUD_MODELS, HF_TOKEN_PAGE } from "./cloud.js";
 
 // Families shown in the picker; the q4f16 / q4f32 build is chosen per device.
 const FAMILIES = [
@@ -34,7 +35,13 @@ const HISTORY_CHARS = () => (IS_MOBILE || GPU.low ? 3000 : 9000);
 
 const $ = s => document.querySelector(s);
 const T = makeTools(localStorage);
-let engine = null, loadedModel = null, busy = false;
+let engine = null, loadedModel = null, busy = false, HAS_GPU = false;
+// Where the AI runs: "device" (WebLLM on WebGPU, private, downloads a model) or
+// "cloud" (Hugging Face Inference Providers with the user's own token: nothing to download).
+const where = () => localStorage.getItem("sv.engine") || (IS_MOBILE || !HAS_GPU ? "cloud" : "device");
+const hfToken = () => localStorage.getItem("sv.hf-token") || "";
+const cloudModel = () => localStorage.getItem("sv.cloud-model") || CLOUD_MODELS[0].id;
+const activeModel = () => where() === "cloud" ? cloudModel() : $("#model").value;
 let store = null, dbMode = "starting";
 let chat = null;   // { id, title, messages: [{ role, content, show, call?, dbId?, rating? }] }
 const hooks = new Hooks(e => store?.logEvent({ ...e, conversation_id: chat?.id ?? null }).catch(() => {}));
@@ -58,7 +65,7 @@ function errText(e) {
 
 function systemPrompt(withTools = true) {
   const mem = T.memories();
-  return `You are Sarvaikam, a private personal assistant running entirely inside the user's web browser.
+  return `You are Sarvaikam, a private personal assistant. The user's memory, tasks and notes live in their own browser.
 Today is ${new Date().toDateString()}.
 
 What you remember about the user:
@@ -103,7 +110,7 @@ Assistant:
 </tool_call>`;
 
 // Small models (<= 2B) chain unrelated tool calls; after one round they just answer.
-const isSmall = id => /-(0\.\d+|1\.\d+|2)B-/.test(id);
+const isSmall = id => where() === "device" && /-(0\.\d+|1\.\d+|2)B-/.test(id);
 
 // ---------------- model ----------------
 // Serialize loads: page boot, the model picker and send() may all ask at once.
@@ -115,6 +122,16 @@ function ensureEngine() {
 }
 
 async function loadSelected() {
+  if (where() === "cloud") {
+    if (!hfToken()) throw new Error("Add your Hugging Face token in ⚙ Settings first.");
+    if (!(engine?.kind === "cloud" && engine.model === cloudModel() && engine.token === hfToken())) {
+      engine = { ...createCloudEngine({ token: hfToken(), model: cloudModel() }), token: hfToken() };
+      loadedModel = cloudModel();
+    }
+    setStatus(`Ready: ${cloudModel().split("/")[1]} via Hugging Face · no download`, 1);
+    return engine;
+  }
+  if (engine?.kind === "cloud") { engine = null; loadedModel = null; }
   const id = $("#model").value;
   if (engine && loadedModel === id) return engine;
   setStatus(`Loading ${id.split("-q4")[0]} …`, 0);
@@ -173,7 +190,7 @@ async function send(text) {
   const safeText = inCtx.storeValue ?? userText;   // redacted: the only version that is ever stored or displayed
   if (isNew) {
     chat.title = safeText.slice(0, 60);
-    await store?.upsertConversation({ id: chat.id, title: chat.title, model: $("#model").value }).catch(() => {});
+    await store?.upsertConversation({ id: chat.id, title: chat.title, model: activeModel() }).catch(() => {});
   }
   const userMsg = { role: "user", content: safeText, show: true };
   chat.messages.push(userMsg); await persist(userMsg);
@@ -191,7 +208,7 @@ async function send(text) {
   let final = null;
   try {
     // ---- RAG: retrieve from notes, uploaded docs, past chats and liked answers ----
-    const small = isSmall($("#model").value);
+    const small = isSmall(activeModel());
     let context = "";
     if (store) {
       const r = await store.retrieve(userText, { conversationId: chat.id, k: small ? 2 : 3 }).catch(() => null);
@@ -204,7 +221,13 @@ async function send(text) {
     const notes = inCtx.notes.length ? `[Safety notes: ${inCtx.notes.join(" ")}]\n` : "";
     const promptFor = m => m === userMsg && (context || notes) ? `${notes}${context ? context + "\n\n[User message]\n" : ""}${m.content}` : m.content;
 
-    if (!engine && IS_MOBILE && !(await consentToDownload(bubble))) {
+    if (where() === "cloud" && !hfToken() && !(await askForToken(bubble))) {
+      const reply = { role: "assistant", show: true, model: "none",
+        content: "No problem. Add a Hugging Face token in ⚙ Settings, or switch to **On this device** there." };
+      bubble.innerHTML = md(reply.content); chat.messages.push(reply); await persist(reply);
+      return finish(box, parts, reply);
+    }
+    if (where() === "device" && !engine && IS_MOBILE && !(await consentToDownload(bubble))) {
       const reply = { role: "assistant", show: true, model: "none",
         content: "No problem, nothing was downloaded. The assistant needs its model to answer; tap **Download** whenever you're on Wi-Fi." };
       bubble.innerHTML = md(reply.content); chat.messages.push(reply); await persist(reply);
@@ -225,17 +248,18 @@ async function send(text) {
       const msgs = [{ role: "system", content: systemPrompt(!answerMode) },
         ...history.map(m => ({ role: m.role, content: promptFor(m) }))];
       let raw = "", t0 = performance.now(), tokens = 0;
-      const stream = await eng.chat.completions.create({
-        messages: msgs, stream: true, temperature: 0.7, top_p: 0.9, max_tokens: 1024,
-        extra_body: { enable_thinking: false }, stream_options: { include_usage: true },
-        stop: ["<|im_start|>", "<|im_end|>", "<tool_response>"],
-      });
+      const stream = await eng.chat.completions.create(eng.kind === "cloud"
+        ? { messages: msgs, stream: true, temperature: 0.6, top_p: 0.9, max_tokens: 1500, stop: ["<tool_response>"] }
+        : { messages: msgs, stream: true, temperature: 0.7, top_p: 0.9, max_tokens: 1024,
+            extra_body: { enable_thinking: false }, stream_options: { include_usage: true },
+            stop: ["<|im_start|>", "<|im_end|>", "<tool_response>"] });
       for await (const chunk of stream) {
         const d = chunk.choices[0]?.delta?.content;
         if (d) { raw += d; tokens++; bubble.innerHTML = md(stripToolCalls(raw)); scroll(); }
         if (chunk.usage) tps = chunk.usage.extra?.decode_tokens_per_s ?? tokens / ((performance.now() - t0) / 1000);
       }
-      raw = raw.split("<|im_start|>")[0];
+      raw = raw.split("<|im_start|>")[0].replace(/<think>[\s\S]*?<\/think>/g, "");
+      if (eng.kind === "cloud") tps = tokens / ((performance.now() - t0) / 1000);
       const calls = answerMode ? [] : parseToolCalls(raw);
       if (answerMode && !stripToolCalls(raw) && lastResults.length) raw = lastResults.join("\n\n");  // model said nothing: show results
       if (!calls.length) {
@@ -292,6 +316,23 @@ async function send(text) {
   }
   return finish(box, parts, final);
 }
+
+// Cloud mode without a token: ask inline, right in the chat.
+async function askForToken(bubble) {
+  bubble.classList.remove("cursor");
+  bubble.innerHTML = `<p>No model download needed: Sarvaikam can answer through <b>Hugging Face</b> using your own free token.</p>
+    <ol><li><a href="${HF_TOKEN_PAGE}" target="_blank" rel="noopener">Create a token</a> (sign in, keep “Make calls to Inference Providers” ticked, Create).</li>
+    <li>Paste it here:</li></ol>
+    <p><input class="tok" type="password" placeholder="hf_…" autocomplete="off" spellcheck="false"> <button class="dl yes">Save</button> <button class="dl no">Not now</button></p>
+    <p class="hint">The token stays in this browser and is only sent to huggingface.co. Messages go to Hugging Face to be answered.</p>`;
+  const ok = await new Promise(res => {
+    bubble.querySelector(".yes").onclick = () => { const t = bubble.querySelector(".tok").value.trim(); if (/^hf_\w{20,}$/.test(t)) { saveToken(t); res(true); } else bubble.querySelector(".tok").focus(); };
+    bubble.querySelector(".no").onclick = () => res(false);
+  });
+  bubble.innerHTML = ""; bubble.classList.add("cursor");
+  return ok;
+}
+function saveToken(t) { localStorage.setItem("sv.hf-token", t); $("#hftoken").value = t; }
 
 // Phones never download a model without an explicit tap (it's ~2 GB of data).
 async function consentToDownload(bubble) {
@@ -364,7 +405,9 @@ function toolEl(name, args, result) {
 }
 function empty() {
   $("#log").innerHTML = `<div class="empty"><h1>Hi, I'm Sarvaikam.</h1>
-    <div>A private AI assistant that runs <b>entirely in your browser</b>. The model runs on your own GPU, and your chats, notes, tasks and memory never leave this device.</div>
+    <div>${where() === "cloud"
+      ? "A personal AI assistant. Answers come from open models on <b>Hugging Face</b> (nothing to download); your chats, notes, tasks and memory are stored only in this browser."
+      : "A private AI assistant that runs <b>entirely in your browser</b>. The model runs on your own GPU, and your chats, notes, tasks and memory never leave this device."}</div>
     <div class="chips">${["What can you do?", "Remind me to call the bank on Friday", "I prefer short answers", "What's 18% GST on 12,450?", "Who invented the transistor?"]
       .map(t => `<button type="button">${t}</button>`).join("")}</div></div>`;
   $("#log").querySelectorAll(".chips button").forEach(b => b.onclick = () => send(b.textContent));
@@ -410,6 +453,7 @@ function renderSide() {
 // ---------------- boot ----------------
 async function boot() {
   const adapter = navigator.gpu ? await navigator.gpu.requestAdapter().catch(() => null) : null;
+  HAS_GPU = !!adapter;
   if (adapter) {
     GPU.f16 = adapter.features.has("shader-f16");
     GPU.low = adapter.limits.maxStorageBufferBindingSize < 1024 * 1024 * 1024;
@@ -420,6 +464,23 @@ async function boot() {
   const forced = new URLSearchParams(location.search).get("model");
   $("#model").value = [forced, saved].find(v => v && MODELS.some(m => m.id === v)) || defaultModel();
   $("#model").onchange = () => { if (!busy) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1)); };
+  $("#cloudmodel").innerHTML = CLOUD_MODELS.map(m => `<option value="${m.id}">${m.label}</option>`).join("");
+  $("#cloudmodel").value = cloudModel();
+  $("#hftoken").value = hfToken();
+  $("#tokenlink").href = HF_TOKEN_PAGE;
+  const applyWhere = () => {
+    const cloud = where() === "cloud";
+    $("#where").value = where();
+    $("#devicebox").hidden = cloud; $("#cloudbox").hidden = !cloud;
+    $("#privacy").textContent = cloud
+      ? "Messages, retrieved notes and memory are sent to Hugging Face to be answered. History stays in this browser."
+      : "The AI runs on this device. Everything stays in this browser.";
+    $("#send").disabled = !cloud && !HAS_GPU;
+  };
+  const reload = () => { applyWhere(); if (!busy && (where() === "device" ? !IS_MOBILE : hfToken())) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1)); };
+  $("#where").onchange = () => { localStorage.setItem("sv.engine", $("#where").value); reload(); };
+  $("#cloudmodel").onchange = () => { localStorage.setItem("sv.cloud-model", $("#cloudmodel").value); reload(); };
+  $("#hftoken").onchange = () => { const t = $("#hftoken").value.trim(); t ? saveToken(t) : localStorage.removeItem("sv.hf-token"); reload(); };
   if (IS_MOBILE) $("#q").placeholder = "Message Sarvaikam";
   const auto = $("#q"); auto.oninput = () => { auto.style.height = "auto"; auto.style.height = Math.min(auto.scrollHeight, 200) + "px"; };
   auto.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); const v = auto.value; auto.value = ""; auto.oninput(); send(v); } };
@@ -458,10 +519,16 @@ async function boot() {
   } catch (e) { console.warn("SQLite unavailable:", e); store = null; dbMode = "off"; }
   $("#dbmode").textContent = dbMode.startsWith("persistent") ? "Saved in on-device SQLite." : `History: ${dbMode}`;
   empty(); renderChats(); renderSide(); renderDocs();
+  applyWhere();
+  if (where() === "cloud") {
+    if (hfToken()) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1));
+    else setStatus("Answers come from Hugging Face (no download). You'll be asked for a free token on your first message.", 1);
+    return;
+  }
   if (!adapter) {
     setStatus(IS_MOBILE
       ? "This phone's browser has no WebGPU yet. On iPhone update to iOS 26+ (Safari); on Android use Chrome 121+."
-      : "This browser has no WebGPU. Use a recent Chrome, Edge, or Safari 26+.", 1);
+      : "This browser has no WebGPU. Use a recent Chrome, Edge, or Safari 26+, or switch to Hugging Face in ⚙ Settings.", 1);
     $("#send").disabled = true; return;
   }
   // Start loading right away (desktop, or if already cached) so the model is ready by the
