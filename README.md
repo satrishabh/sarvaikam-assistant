@@ -103,7 +103,7 @@ webapp/         browser-only version (WebLLM + WebGPU), deployed to GitHub Pages
 ## Development
 ```bash
 uv sync && uv run pytest      # Mac app
-node --test webapp/          # web app
+node --test webapp/tools.test.mjs   # web app
 ```
 Releases: push a tag like `v0.1.0`, and GitHub Actions tests and publishes the release.
 
