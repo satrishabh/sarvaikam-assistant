@@ -35,6 +35,12 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp asset URLs with the commit (cache-busting)
+        run: |
+          V=${GITHUB_SHA::8}
+          sed -i "s#\./app\.js\"#./app.js?v=$V\"#" webapp/index.html
+          sed -i "s#\./tools\.js\"#./tools.js?v=$V\"#; s#\./worker\.js\"#./worker.js?v=$V\"#" webapp/app.js
+          grep -o "?v=$V" webapp/index.html webapp/app.js | sort | uniq -c
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
