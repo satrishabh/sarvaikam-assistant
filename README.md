@@ -13,7 +13,10 @@ Open the editor and press **✨ Build** (or go straight to `code.html#build`).
 - **Describe it:** e.g. "an expense tracker with categories and a pie chart". The AI writes one self-contained HTML app straight into the editor while you watch, then runs it. Ask for changes in plain words, such as "add a dark mode toggle".
 - **Templates, no key needed:** To-do list, Landing page (HTML + CSS + JS files), Dashboard with a chart, Form that exports CSV, Calculator, and a Python data script.
 - **Live preview:** pages re-render as you type. Multi-file projects work, because local `<link>` and `<script src>` files are inlined. Apps keep their data between runs, stored separately from Sarvaikam's own storage, so a sandboxed app can never read your API keys.
-- **Share it:** export the app as one HTML file that works anywhere, or open the preview in a new tab.
+- **🎯 Point & edit:** click any part of the running page, such as a button or heading, and say what to change.
+- **🔗 Share a link:** the app is compressed into the link itself (`play.html#z=…`), so nothing is uploaded and no sign-up is needed. Whoever opens it can use the app, or press **Remix** to get their own copy in the editor. Shared apps run sandboxed, with a banner warning people not to type passwords.
+- **🕘 Versions:** a version is saved before every AI change, so you can go back even after a reload.
+- **Export:** download the app as one HTML file that works anywhere, or open the preview in a new tab.
 - **Apply AI changes automatically:** an optional setting for quick iteration. Every change is still one ⌘Z away.
 
 ## ⌨️ Sarvaikam Code: a Copilot / Cursor-style editor

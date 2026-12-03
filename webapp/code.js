@@ -13,6 +13,7 @@ import { md, esc } from "./md.js";
 import { langFor, intentOf, extractCode, cleanCompletion, diffLines, hunks, diffStats, streamingView, fuzzyScore, bundleHtml, htmlReferences, appFileName, injectHead } from "./codeutil.js";
 import { TEMPLATES, IDEAS, loadTemplate } from "./templates.js";
 import { openPalette } from "./palette.js";
+import { CONSOLE_SHIM, STORAGE_SHIM, PICK_SHIM, packApp, makeVersions, ago } from "./preview.js";
 import { Hooks, installGuardrails, findSensitive, redact } from "./hooks.js";
 import { openStore } from "./db-client.js";
 import { pickSkill, skillPrompt } from "./skills.js";
@@ -189,7 +190,7 @@ const ACTIONS = {
   review: ["ask", "Review this code like a senior engineer: bugs, security issues, edge cases, and concrete improvements."],
 };
 
-async function ask(text, forced) {
+async function ask(text, forced, extra = "") {
   text = text.trim(); if (!text || busy) return;
   // Skill: "/security-review …", or auto-picked from its description
   const pk = pickSkill(text, skills.enabled("code"), { auto: skills.autoOn() && !forced });
@@ -214,7 +215,7 @@ Keep everything that should not change exactly as it is (same style, same names)
   const systemFull = system + skillPrompt(skill);
   const user = `File: ${f.name} (${lang})\n\`\`\`${lang}\n${fileSafe.text}\n\`\`\`\n` +
     (selText ? `\nThe user selected lines ${view.state.doc.lineAt(s.from).number}–${view.state.doc.lineAt(s.to).number}:\n\`\`\`${lang}\n${selSafe.text}\n\`\`\`\n${mode === "edit" ? "Change only the selected part unless the instruction requires more, but still return the complete file.\n" : ""}` : "") +
-    `\n${mode === "edit" ? "Instruction" : "Question"}: ${pre.value}`;
+    `\n${mode === "edit" ? "Instruction" : "Question"}: ${pre.value}${extra}`;
   const msgs = [{ role: "system", content: systemFull }, ...thread.slice(-6), { role: "user", content: user }];
   const box = addMsg("ai", ""), body = box.querySelector(".body");
   body.classList.add("cursor");
@@ -228,7 +229,7 @@ Keep everything that should not change exactly as it is (same style, same names)
     const post = await hooks.run("post_output", { value: mode === "edit" ? raw.replace(/```[\s\S]*?(```|$)/g, "") : raw, userText: text, toolsRun: [] });
     const code = mode === "edit" ? extractCode(raw) : null;
     body.innerHTML = md(mode === "edit" ? post.value.trim() || "Here is the change:" : post.value);
-    if (code != null && code !== full) body.append(diffView(full, code));
+    if (code != null && code !== full) body.append(diffView(full, code, pre.value));
     else if (mode === "edit") body.append(Object.assign(document.createElement("p"), { className: "muted", textContent: code == null ? "No code came back. Try rephrasing." : "No changes were needed." }));
     thread.push({ role: "user", content: `${mode === "edit" ? "Instruction" : "Question"} about ${f.name}: ${pre.value}` }, { role: "assistant", content: post.value.slice(0, 1500) });
     box.querySelector(".meta").textContent += `${skill ? `🧩 ${skill.name}${pk.how === "auto" ? " (auto)" : ""} · ` : ""}${routeText(eng().lastRoute)} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
@@ -240,7 +241,7 @@ Keep everything that should not change exactly as it is (same style, same names)
 }
 let busy = false;
 
-function diffView(before, after) {
+function diffView(before, after, label = "AI change") {
   const d = diffLines(before, after), { added, removed } = diffStats(d);
   const wrap = document.createElement("div"); wrap.className = "diff";
   wrap.innerHTML = `<div class="dhead"><span>${esc(active)} <b class="add">+${added}</b> <b class="del">−${removed}</b></span>
@@ -250,6 +251,7 @@ function diffView(before, after) {
   wrap.querySelector(".apply").onclick = () => {
     if (active !== name) openFile(name);
     if (view.state.doc.toString() !== before && !confirm("The file changed since this suggestion. Apply anyway?")) return;
+    versions.add(name, view.state.doc.toString(), `Before “${label.split("\n")[0].slice(0, 70)}”`);
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: after }, userEvent: "input.ai" });
     wrap.querySelector(".dhead span:last-child").innerHTML = `<span class="muted">Applied ✓ (Ctrl/⌘+Z to undo)</span>`;
     view.focus();
@@ -284,18 +286,13 @@ function out(level, text) {
   if (level === "error") { lastError = text; $("#fixerr").hidden = false; }
 }
 let lastError = "";
-const CONSOLE_SHIM = `<script>(()=>{const s=(l,a)=>parent.postMessage({sv:1,level:l,text:a.map(x=>{try{return x!==null&&typeof x==="object"?JSON.stringify(x):String(x)}catch{return String(x)}}).join(" ")},"*");
-for(const l of ["log","info","warn","error"]){const o=console[l];console[l]=(...a)=>{s(l==="info"?"log":l,a);o.apply(console,a)}}
-addEventListener("error",e=>s("error",[e.message+" (line "+e.lineno+")"]));addEventListener("unhandledrejection",e=>s("error",["Unhandled: "+(e.reason?.message||e.reason)]));})()<\/script>`;
 // Apps in the preview can't touch this site's storage (the frame is sandboxed). They get their own
 // localStorage stand-in, saved here under a per-file key, so a to-do app remembers its items.
 const appKey = n => `sv.code.appdata:${n}`;
-const STORAGE_SHIM = data => `<script>(()=>{let d=${JSON.stringify(data).replace(/</g, "\\u003c")};const save=()=>parent.postMessage({sv:1,store:d},"*");
-const s={getItem:k=>Object.prototype.hasOwnProperty.call(d,k)?d[k]:null,setItem:(k,v)=>{d[k]=String(v);save()},removeItem:k=>{delete d[k];save()},clear:()=>{d={};save()},key:i=>Object.keys(d)[i]??null,get length(){return Object.keys(d).length}};
-for(const n of["localStorage","sessionStorage"])try{Object.defineProperty(window,n,{value:s,configurable:true})}catch{}})()<\/script>`;
 let previewName = null;
 addEventListener("message", e => {
   if (!e.data?.sv || e.source !== $("#frame").contentWindow) return;
+  if ("picked" in e.data) return onPicked(e.data.picked);
   if (e.data.store) {
     const v = e.data.store, json = JSON.stringify(v ?? {});
     if (previewName && v && typeof v === "object" && json.length < 2e6 && Object.values(v).every(x => typeof x === "string")) localStorage.setItem(appKey(previewName), json);
@@ -310,7 +307,8 @@ function previewTarget() {
   return null;
 }
 const savedData = name => { try { return JSON.parse(localStorage.getItem(appKey(name)) || "{}"); } catch { return {}; } };
-const previewDoc = f => injectHead(bundleHtml(f.content, files), CONSOLE_SHIM + STORAGE_SHIM(savedData(f.name)));
+const previewDoc = (f, { pick = true } = {}) => injectHead(bundleHtml(f.content, files), CONSOLE_SHIM + STORAGE_SHIM(savedData(f.name)) + (pick ? PICK_SHIM : ""));
+const versions = makeVersions();
 
 async function run({ quiet = false } = {}) {
   const lang = langFor(active), code = view.state.doc.toString();
@@ -356,7 +354,7 @@ function renderFiles() {
 function deleteFile(name) {
   if (files.length === 1) return alert("Keep at least one file.");
   if (!confirm(`Delete ${name}?`)) return;
-  files = files.filter(f => f.name !== name); localStorage.removeItem(appKey(name));
+  files = files.filter(f => f.name !== name); localStorage.removeItem(appKey(name)); versions.remove(name);
   if (active === name) active = files[0].name;
   saveFiles(); openFile(active);
 }
@@ -368,6 +366,7 @@ function renameFile(old) {
   const re = new RegExp(`((?:src|href)=["'](?:\\./)?)${old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(["'?#])`, "g");
   for (const h of files) if (h !== f && langFor(h.name) === "html") h.content = h.content.replace(re, `$1${name}$2`);
   const data = localStorage.getItem(appKey(old)); if (data) { localStorage.setItem(appKey(name), data); localStorage.removeItem(appKey(old)); }
+  versions.rename(old, name);
   if (active === old) active = name;
   saveFiles(); openFile(active);
 }
@@ -456,6 +455,7 @@ inline.innerHTML = `<input aria-label="Describe the change"><button class="prima
 document.body.append(inline);
 const inlineInput = inline.querySelector("input");
 function inlineEdit() {
+  inlineCtx = null;
   const st = view.state, s = st.selection.main;
   const a = st.doc.lineAt(s.from).number, b = st.doc.lineAt(s.to).number;
   inlineInput.placeholder = s.empty ? `Change ${active}: e.g. "add input validation"` : `Change lines ${a}–${b}: e.g. "handle errors"`;
@@ -465,10 +465,14 @@ function inlineEdit() {
   inline.style.left = `${Math.max(4, Math.min(c.left, innerWidth - inline.offsetWidth - 8))}px`;
   inlineInput.focus();
 }
+let inlineCtx = null;    // set when the user pointed at an element in the preview
 inline.onsubmit = e => {
   e.preventDefault();
-  const v = inlineInput.value.trim(); inline.hidden = true; inlineInput.value = ""; view.focus();
-  if (v) { if (!autoApply()) showPanel("ai"); ask(v, "edit"); }
+  const v = inlineInput.value.trim(), ctx = inlineCtx; inline.hidden = true; inlineInput.value = ""; inlineCtx = null;
+  if (!ctx) view.focus();
+  if (!v) return;
+  if (!autoApply()) showPanel("ai");
+  ctx ? ask(`🎯 ${ctx.label}: ${v}`, "edit", ctx.extra) : ask(v, "edit");
 };
 inlineInput.onkeydown = e => { if (e.key === "Escape") { inline.hidden = true; view.focus(); } };
 inlineInput.onblur = () => setTimeout(() => { if (!inline.contains(document.activeElement)) inline.hidden = true; }, 150);
@@ -491,12 +495,15 @@ function commands() {
     { icon: "●", label: `Live preview: turn ${liveOn() ? "off" : "on"}`, run: () => $("#livebtn").click() },
     { icon: "⚡", label: `Apply AI changes automatically: turn ${autoApply() ? "off" : "on"}`, run: () => toggle("sv.code.autoapply", !autoApply()) },
     { icon: "#", label: "Go to line…", hint: "type :42", run: () => setTimeout(() => openPalette(paletteSource, { value: ":" })) },
+    { icon: "🕘", label: `Versions of ${active}…`, hint: "restore an earlier version", run: () => setTimeout(showVersions) },
     { icon: "✎", label: `Rename ${active}`, run: () => renameFile(active) },
     { icon: "🗑", label: `Delete ${active}`, run: () => deleteFile(active) },
     { icon: "⇩", label: `Download ${active}`, run: () => $("#download").click() },
     ...(t ? [
       { icon: "📤", label: `Export ${t.name} as one HTML file`, hint: "CSS and JS inlined", run: () => exportApp(t) },
       { icon: "↗", label: "Open the preview in a new tab", run: popout },
+      { icon: "🔗", label: "Share a link to this app", hint: "no sign-up, works on phones", run: share },
+      { icon: "🎯", label: "Point at part of the page and change it", run: startPick },
       { icon: "🧹", label: `Clear data saved by ${t.name}`, run: () => { localStorage.removeItem(appKey(t.name)); run({ quiet: true }); } },
     ] : []),
     { icon: "⌨️", label: "Keyboard shortcuts", run: shortcuts },
@@ -544,6 +551,69 @@ function popout() {
   w.opener = null;
 }
 $("#popout").onclick = popout;
+
+// ---------------- point & edit (🎯), share links (🔗), versions (🕘) ----------------
+function startPick() {
+  const t = previewTarget();
+  if (!t) { showPanel("output"); return out("warn", "Open an HTML page (or a file it uses) to point at its parts."); }
+  showPanel("output");
+  run({ quiet: true });
+  $("#frame").addEventListener("load", () => $("#frame").contentWindow?.postMessage({ svPick: true }, "*"), { once: true });
+  $("#pick").classList.add("on");
+  out("log", "🎯 Click any part of the page to change it (Esc cancels).");
+}
+function onPicked(p) {
+  $("#pick").classList.remove("on");
+  if (!p || typeof p !== "object") return;
+  const t = previewTarget(); if (!t) return;
+  if (active !== t.name) openFile(t.name);
+  const tag = String(p.tag || "element").slice(0, 20), text = String(p.text || "").slice(0, 60), html = String(p.html || "").slice(0, 900), path = String(p.path || "").slice(0, 200);
+  // Show where it is in the code.
+  const open = html.slice(0, html.indexOf(">") + 1), at = open ? view.state.doc.toString().indexOf(open) : -1;
+  view.dispatch({ selection: { anchor: at >= 0 ? at : view.state.selection.main.head }, scrollIntoView: true });
+  const label = `<${tag}>${text ? ` “${text.length > 40 ? text.slice(0, 40) + "…" : text}”` : ""}`;
+  inlineCtx = { label, extra: `\n\nThe user clicked this element in the running page (CSS path: ${path}):\n\`\`\`html\n${html}\n\`\`\`\nChange that element (and any CSS or JS it needs); leave the rest of the page as it is.` };
+  inlineInput.placeholder = `Change ${label}: e.g. "make it bigger and green"`;
+  const r = $("#frame").getBoundingClientRect();
+  inline.hidden = false; selTools.hidden = true;
+  inline.style.top = `${Math.max(8, Math.min(innerHeight - inline.offsetHeight - 8, r.top + 8))}px`;
+  inline.style.left = `${Math.max(4, Math.min(r.left + 8, innerWidth - inline.offsetWidth - 8))}px`;
+  inlineInput.focus();
+}
+$("#pick").onclick = () => $("#pick").classList.contains("on") ? ($("#frame").contentWindow?.postMessage({ svPick: false }, "*"), $("#pick").classList.remove("on")) : startPick();
+
+async function share() {
+  const t = previewTarget();
+  showPanel("output");
+  if (!t) return out("warn", "Open an HTML page (or a file it uses) to share it.");
+  const html = bundleHtml(t.content, files);
+  const hits = findSensitive(html).filter(h => SECRET_KINDS.test(h.kind));
+  if (hits.length && !confirm(`${t.name} contains what looks like a ${hits[0].kind}. Anyone with the link can read the whole code. Share anyway?`)) return;
+  const url = new URL(`play.html#z=${await packApp(html)}`, location.href).href;
+  let copied = false; try { await navigator.clipboard.writeText(url); copied = true; } catch { /* show the link instead */ }
+  out("done", `🔗 ${copied ? "Link copied" : "Link ready"} (${(url.length / 1024).toFixed(1)} KB). Whoever opens it sees ${t.name} running, and can remix it. The app is inside the link: nothing is uploaded.`);
+  const a = Object.assign(document.createElement("a"), { href: url, target: "_blank", rel: "noopener", textContent: "Open the shared link ↗" });
+  a.className = "o"; $("#out").append(a);
+  if (url.length > 60000) out("warn", "This link is long, and some chat apps cut long links. If it doesn't open, use ⌘⇧P → Export as one HTML file instead.");
+}
+$("#share").onclick = share;
+
+function showVersions(name = active) {
+  const list = versions.list(name);
+  openPalette(q => {
+    if (!list.length) return [{ icon: "🕘", label: "No saved versions yet. One is saved before every AI change.", run() {} }];
+    const items = list.map(v => ({ icon: "🕘", label: v.label, hint: `${ago(v.t)} · ${v.content.split("\n").length} lines`, run: () => restoreVersion(name, v) }));
+    return q.trim() ? items.filter(i => fuzzyScore(q, i.label) >= 0) : items;
+  }, { placeholder: `Versions of ${name}: pick one to restore` });
+}
+function restoreVersion(name, v) {
+  if (active !== name) openFile(name);
+  showPanel("code");
+  versions.add(name, view.state.doc.toString(), "Before restoring a version");
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: v.content }, userEvent: "input.ai" });
+  $("#saved").textContent = `🕘 Restored “${v.label.slice(0, 40)}” (${ago(v.t)}) · ⌘Z undoes`;
+}
+$("#vers").onclick = () => showVersions();
 
 // ---------------- low-code: ✨ Build + templates ----------------
 const BUILD_SYSTEM = `You are Sarvaikam Builder, an expert front-end engineer and product designer.
@@ -616,6 +686,7 @@ async function build(desc) {
     raw = raw.replace(/<think>[\s\S]*?<\/think>/g, "");
     if (extractCode(raw) == null) throw new Error("No code came back. Try describing the app differently, or start from a template.");
     paint();
+    versions.add(name, extractCode(raw), `✨ Built: ${desc.slice(0, 70)}`);
     const post = await hooks.run("post_output", { value: raw.replace(/```[\s\S]*?(```|$)/g, "").trim(), userText: desc, toolsRun: [] });
     body.innerHTML = md(`${post.value || "Here it is."}\n\nBuilt **${name}** and it's running in the preview. Ask for changes below, or try:`);
     const chips = document.createElement("div"); chips.className = "ideas";
@@ -642,4 +713,15 @@ addMsg("ai", `**Sarvaikam Code**: AI pair programmer and app builder.
 - **Live preview** for HTML, CSS and Markdown; **▶ Run** for JavaScript and Python too.
 - **⌘⇧P**: every command · **⌘P**: jump to a file · **/** for skills like \`/security-review\`.`);
 if (!ready()) $("#msgs").lastElementChild.querySelector(".body").append(keyButton());
-if (location.hash === "#build" || firstVisit) openGallery();
+let remixed = false;
+try {
+  const imp = JSON.parse(localStorage.getItem("sv.code.import") || "null");
+  localStorage.removeItem("sv.code.import");
+  if (location.hash === "#remix" && imp?.content) {
+    const name = uniqueName(String(imp.name || "shared-app.html").replace(/[^\w.-]/g, "-"));
+    files.push({ name, content: String(imp.content).slice(0, 500000) }); openFile(name); remixed = true;
+    addMsg("ai", `Opened **${name}** from a shared link. It's your own copy now: change anything, or ask the AI to.`);
+    run({ quiet: true }); history.replaceState(null, "", location.pathname);
+  }
+} catch { /* nothing to import */ }
+if (!remixed && (location.hash === "#build" || firstVisit)) openGallery();

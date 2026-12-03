@@ -42,9 +42,11 @@
   #editor .cm-scroller { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
   .ghost { color: var(--muted); opacity: .75; font-style: italic; white-space: pre; cursor: pointer; }
   .outwrap { border-top: 1px solid var(--line); background: var(--panel); max-height: 38vh; display: flex; flex-direction: column; }
-  .outbar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; font-size: 12px; color: var(--muted); }
+  .outbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px; font-size: 12px; color: var(--muted); }
   .outbar span { flex: 1; }
   .outbar button { padding: 3px 9px; font-size: 12px; }
+  .outbar button.on { background: var(--soft); border-color: var(--accent); color: var(--accent); }
+  #out a.o { display: block; color: var(--accent); }
   #frame { border: 0; width: 100%; height: 220px; background: #fff; }
   #out { overflow: auto; font: 12.5px/1.45 ui-monospace, Menlo, monospace; padding: 0 10px 8px; min-height: 40px; }
   .o.error { color: #e03131; } .o.warn { color: #e8590c; } .o.done { color: #2f9e44; }
@@ -145,11 +147,11 @@
 <main>
   <div id="editor"></div>
   <div class="outwrap">
-    <div class="outbar"><span>Output</span><button id="fixerr" hidden>🛠 Fix with AI</button><button id="popout" title="Open the preview in a new tab">↗ New tab</button><button id="bigger" title="Bigger preview">⤢</button><button id="stop">Stop</button></div>
+    <div class="outbar"><span>Output</span><button id="fixerr" hidden>🛠 Fix with AI</button><button id="pick" title="Click part of the page, then say what to change">🎯 Point &amp; edit</button><button id="share" title="Copy a link anyone can open">🔗 Share</button><button id="popout" title="Open the preview in a new tab">↗ New tab</button><button id="bigger" title="Bigger preview">⤢</button><button id="stop">Stop</button></div>
     <iframe id="frame" sandbox="allow-scripts allow-modals allow-forms" hidden title="Program output"></iframe>
     <div id="out"><div class="o muted">Press ▶ Run to execute JavaScript, HTML or Python.</div></div>
   </div>
-  <div id="status"><span id="pos"></span><span id="lang"></span><span id="saved"></span><span class="sp"></span><button id="livebtn" title="Re-run the preview as you type (HTML, CSS, Markdown)">● Live preview</button><span id="cpstat"></span></div>
+  <div id="status"><span id="pos"></span><span id="lang"></span><span id="saved"></span><span class="sp"></span><button id="vers" title="Restore an earlier version">🕘 Versions</button><button id="livebtn" title="Re-run the preview as you type (HTML, CSS, Markdown)">● Live preview</button><span id="cpstat"></span></div>
 </main>
 <aside class="ai">
   <div id="msgs"></div>
