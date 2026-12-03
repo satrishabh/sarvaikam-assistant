@@ -8,7 +8,17 @@
 No install, no sign-up, no server of ours: the page talks straight to the AI provider you choose, and
 your chats, notes, tasks, memory and code stay in your browser.
 
-## ⌨️ Sarvaikam Code: a Copilot / Codex-style editor
+## ✨ Build apps without code
+Open the editor and press **✨ Build** (or go straight to `code.html#build`).
+- **Describe it:** e.g. "an expense tracker with categories and a pie chart". The AI writes one self-contained HTML app straight into the editor while you watch, then runs it. Ask for changes in plain words, such as "add a dark mode toggle".
+- **Templates, no key needed:** To-do list, Landing page (HTML + CSS + JS files), Dashboard with a chart, Form that exports CSV, Calculator, and a Python data script.
+- **Live preview:** pages re-render as you type. Multi-file projects work, because local `<link>` and `<script src>` files are inlined. Apps keep their data between runs, stored separately from Sarvaikam's own storage, so a sandboxed app can never read your API keys.
+- **Share it:** export the app as one HTML file that works anywhere, or open the preview in a new tab.
+- **Apply AI changes automatically:** an optional setting for quick iteration. Every change is still one ⌘Z away.
+
+## ⌨️ Sarvaikam Code: a Copilot / Cursor-style editor
+- **Command palette** (⌘⇧P or F1), **go to file** (⌘P, or `:42` for a line), a **status bar**, and file rename by double-clicking.
+- **Inline AI edit (⌘I):** select code and say what to change. A small toolbar over any selection also offers ✨ Edit, Explain, Fix and Tests.
 - **Inline autocomplete:** pause while typing and a grey suggestion appears. **Tab** accepts it (or tap it on a phone), **Esc** dismisses it.
 - **Ask or change code:** select code (or not), then ask a question or describe a change. Changes come back as a **diff you review**, and nothing is applied until you press **Apply**. Ctrl/⌘+Z undoes it.
 - **One-click actions:** Explain, Fix bugs, Write tests, Document, Refactor, Review.

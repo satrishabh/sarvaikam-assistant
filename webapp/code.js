@@ -1,4 +1,6 @@
-// Sarvaikam Code: a Copilot / Codex-style editor in the browser.
+// Sarvaikam Code: a Copilot / Cursor-style editor and low-code app builder in the browser.
+//  • ✨ Build: describe an app and watch it being written and run, or start from a template,
+//  • command palette (⌘⇧P), quick open (⌘P), inline AI edit (⌘I), live preview, status bar,
 //  • ghost-text autocomplete (Tab to accept), • ask / change code with a reviewable diff,
 //  • run JavaScript, HTML and Python (Pyodide) in a sandbox, • any provider via the Auto router.
 import {
@@ -8,7 +10,9 @@ import {
 import { createAutoEngine, byId, PROVIDERS, modelFor } from "./providers.js";
 import { keys, openKeys, keyCount } from "./keys.js";
 import { md, esc } from "./md.js";
-import { langFor, intentOf, extractCode, cleanCompletion, diffLines, hunks, diffStats, streamingView } from "./codeutil.js";
+import { langFor, intentOf, extractCode, cleanCompletion, diffLines, hunks, diffStats, streamingView, fuzzyScore, bundleHtml, htmlReferences, appFileName, injectHead } from "./codeutil.js";
+import { TEMPLATES, IDEAS, loadTemplate } from "./templates.js";
+import { openPalette } from "./palette.js";
 import { Hooks, installGuardrails, findSensitive, redact } from "./hooks.js";
 import { openStore } from "./db-client.js";
 import { pickSkill, skillPrompt } from "./skills.js";
@@ -91,7 +95,8 @@ function acceptGhost(v) {
 const ghostKeys = Prec.highest(keymap.of([
   { key: "Tab", run: acceptGhost },
   { key: "Escape", run: v => { if (!v.state.field(ghostField)) return false; v.dispatch({ effects: setGhost.of(null) }); return true; } },
-  { key: "Mod-k", run: () => { $("#ask").focus(); return true; } },
+  { key: "Mod-k", run: () => { showPanel("ai"); $("#ask").focus(); return true; } },
+  { key: "Mod-i", run: () => { inlineEdit(); return true; } },
   { key: "Mod-Enter", run: () => { run(); return true; } },
 ]));
 
@@ -104,6 +109,9 @@ const onUpdate = EditorView.updateListener.of(u => {
     if (copilotOn() && ready()) typingTimer = setTimeout(complete, 650);
   }
   if (u.selectionSet) renderSelInfo();
+  if (u.selectionSet || u.docChanged) renderStatus();
+  if (u.docChanged) { $("#saved").textContent = "✓ Saved in this browser"; scheduleLive(); }
+  if (u.selectionSet || u.focusChanged || u.geometryChanged || u.viewportChanged) requestAnimationFrame(placeSelTools);
 });
 
 const view = new EditorView({
@@ -121,7 +129,7 @@ function openFile(name) {
     basicSetup, ghostKeys, keymap.of([indentWithTab]), ghostField, onUpdate,
     langConf.of(LANG_EXT[langFor(name)]?.() ?? []), themeConf.of(dark.matches ? oneDark : []), EditorView.lineWrapping,
   ] }));
-  renderFiles(); renderSelInfo(); convId = null;
+  renderFiles(); renderSelInfo(); renderStatus(); convId = null;
   $("#fname").textContent = name;
   $("#run").hidden = !["javascript", "html", "python", "css", "markdown"].includes(langFor(name));
 }
@@ -151,7 +159,10 @@ async function complete() {
     setPill("✓", routeText(eng().lastRoute));
   } catch (e) { if (!signal.aborted) setPill("!", e.message); }
 }
-function setPill(t, title) { const p = $("#copilot"); p.dataset.state = t; p.title = title || ""; }
+function setPill(t, title) {
+  const p = $("#copilot"); p.dataset.state = t; p.title = title || "";
+  $("#cpstat").textContent = !copilotOn() ? "Copilot off" : t === "…" ? "Copilot thinking…" : t === "!" ? "Copilot: error (hover the button)" : "Copilot ready";
+}
 
 // ---------------- secrets never leave the browser ----------------
 const SECRET_KINDS = /api key|private key|password|token|card|aadhaar|pan/i;
@@ -244,6 +255,7 @@ function diffView(before, after) {
     view.focus();
   };
   wrap.querySelector(".discard").onclick = () => { wrap.querySelector(".dhead span:last-child").innerHTML = `<span class="muted">Discarded</span>`; wrap.querySelector("pre").remove(); };
+  if (autoApply()) queueMicrotask(() => wrap.querySelector(".apply").click());
   return wrap;
 }
 
@@ -259,7 +271,7 @@ async function log(question, answer, route) {
 
 function addMsg(who, text, mode) {
   const d = document.createElement("div"); d.className = "m " + who;
-  d.innerHTML = `${who === "me" && mode ? `<span class="tag">${mode === "edit" ? "change" : "ask"}</span>` : ""}<div class="body">${who === "me" ? esc(text) : md(text)}</div>${who === "ai" ? `<div class="meta"></div>` : ""}`;
+  d.innerHTML = `${who === "me" && mode ? `<span class="tag">${{ edit: "change", ask: "ask", build: "build" }[mode]}</span>` : ""}<div class="body">${who === "me" ? esc(text) : md(text)}</div>${who === "ai" ? `<div class="meta"></div>` : ""}`;
   $("#msgs").append(d); scrollAi(); return d;
 }
 const scrollAi = () => { const m = $("#msgs"); m.scrollTop = m.scrollHeight; };
@@ -275,20 +287,48 @@ let lastError = "";
 const CONSOLE_SHIM = `<script>(()=>{const s=(l,a)=>parent.postMessage({sv:1,level:l,text:a.map(x=>{try{return x!==null&&typeof x==="object"?JSON.stringify(x):String(x)}catch{return String(x)}}).join(" ")},"*");
 for(const l of ["log","info","warn","error"]){const o=console[l];console[l]=(...a)=>{s(l==="info"?"log":l,a);o.apply(console,a)}}
 addEventListener("error",e=>s("error",[e.message+" (line "+e.lineno+")"]));addEventListener("unhandledrejection",e=>s("error",["Unhandled: "+(e.reason?.message||e.reason)]));})()<\/script>`;
-addEventListener("message", e => { if (e.data?.sv && e.source === $("#frame").contentWindow) out(e.data.level, e.data.text); });
+// Apps in the preview can't touch this site's storage (the frame is sandboxed). They get their own
+// localStorage stand-in, saved here under a per-file key, so a to-do app remembers its items.
+const appKey = n => `sv.code.appdata:${n}`;
+const STORAGE_SHIM = data => `<script>(()=>{let d=${JSON.stringify(data).replace(/</g, "\\u003c")};const save=()=>parent.postMessage({sv:1,store:d},"*");
+const s={getItem:k=>Object.prototype.hasOwnProperty.call(d,k)?d[k]:null,setItem:(k,v)=>{d[k]=String(v);save()},removeItem:k=>{delete d[k];save()},clear:()=>{d={};save()},key:i=>Object.keys(d)[i]??null,get length(){return Object.keys(d).length}};
+for(const n of["localStorage","sessionStorage"])try{Object.defineProperty(window,n,{value:s,configurable:true})}catch{}})()<\/script>`;
+let previewName = null;
+addEventListener("message", e => {
+  if (!e.data?.sv || e.source !== $("#frame").contentWindow) return;
+  if (e.data.store) {
+    const v = e.data.store, json = JSON.stringify(v ?? {});
+    if (previewName && v && typeof v === "object" && json.length < 2e6 && Object.values(v).every(x => typeof x === "string")) localStorage.setItem(appKey(previewName), json);
+    return;
+  }
+  out(e.data.level, e.data.text);
+});
+function previewTarget() {
+  const lang = langFor(active);
+  if (lang === "html") return cur();
+  if (lang === "css" || lang === "javascript") return files.find(f => langFor(f.name) === "html" && htmlReferences(f.content, active)) || null;
+  return null;
+}
+const savedData = name => { try { return JSON.parse(localStorage.getItem(appKey(name)) || "{}"); } catch { return {}; } };
+const previewDoc = f => injectHead(bundleHtml(f.content, files), CONSOLE_SHIM + STORAGE_SHIM(savedData(f.name)));
 
-async function run() {
+async function run({ quiet = false } = {}) {
   const lang = langFor(active), code = view.state.doc.toString();
   $("#out").innerHTML = ""; $("#fixerr").hidden = true; lastError = "";
-  showPanel("output");
-  const frame = $("#frame");
-  if (lang === "javascript") {
+  if (!quiet) showPanel("output");
+  const frame = $("#frame"), target = previewTarget();
+  previewName = target?.name ?? null;
+  if (target) {
+    frame.hidden = false;
+    frame.srcdoc = previewDoc(target);
+    if (target !== cur()) out("log", `Previewing ${target.name} (it uses ${active}).`);
+  } else if (lang === "javascript") {
     frame.hidden = true;
     frame.srcdoc = `<!doctype html>${CONSOLE_SHIM}<script type="module">${code.replace(/<\/script/gi, "<\\/script")}\n;parent.postMessage({sv:1,level:"done",text:"✓ finished"},"*")<\/script>`;
-  } else if (lang === "html" || lang === "css" || lang === "markdown") {
+  } else if (lang === "css" || lang === "markdown") {
     frame.hidden = false;
-    const page = lang === "html" ? code : lang === "css" ? `<style>${code}</style><h1>Heading</h1><p>Paragraph with <a href="#">a link</a>.</p><button>Button</button>` : `<body style="font-family:system-ui;padding:16px">${md(code)}</body>`;
-    frame.srcdoc = CONSOLE_SHIM + page;
+    const page = lang === "css" ? `<style>${code}</style><h1>Heading</h1><p>Paragraph with <a href="#">a link</a>.</p><button>Button</button>` : `<body style="font-family:system-ui;padding:16px">${md(code)}</body>`;
+    frame.srcdoc = injectHead(page, CONSOLE_SHIM);
   } else if (lang === "python") {
     frame.hidden = true;
     if (!pyWorker) {
@@ -305,20 +345,37 @@ function stop() { pyWorker?.terminate(); pyWorker = null; $("#frame").srcdoc = "
 
 // ---------------- UI wiring ----------------
 function renderFiles() {
-  $("#files").innerHTML = files.map(f => `<div class="file ${f.name === active ? "on" : ""}" data-n="${esc(f.name)}"><span>${esc(f.name)}</span><button data-del title="Delete">×</button></div>`).join("");
+  $("#files").innerHTML = files.map(f => `<div class="file ${f.name === active ? "on" : ""}" data-n="${esc(f.name)}" title="Double-click to rename"><span>${esc(f.name)}</span><button data-ren title="Rename">✎</button><button data-del title="Delete">×</button></div>`).join("");
   $("#files").querySelectorAll(".file").forEach(el => {
-    el.onclick = e => { if (e.target.closest("[data-del]")) return; openFile(el.dataset.n); showPanel("code"); };
-    el.querySelector("[data-del]").onclick = () => {
-      if (files.length === 1 || !confirm(`Delete ${el.dataset.n}?`)) return;
-      files = files.filter(f => f.name !== el.dataset.n); if (active === el.dataset.n) active = files[0].name; saveFiles(); openFile(active);
-    };
+    el.onclick = e => { if (e.target.closest("button")) return; openFile(el.dataset.n); showPanel("code"); };
+    el.ondblclick = () => renameFile(el.dataset.n);
+    el.querySelector("[data-ren]").onclick = () => renameFile(el.dataset.n);
+    el.querySelector("[data-del]").onclick = () => deleteFile(el.dataset.n);
   });
+}
+function deleteFile(name) {
+  if (files.length === 1) return alert("Keep at least one file.");
+  if (!confirm(`Delete ${name}?`)) return;
+  files = files.filter(f => f.name !== name); localStorage.removeItem(appKey(name));
+  if (active === name) active = files[0].name;
+  saveFiles(); openFile(active);
+}
+function renameFile(old) {
+  const n = prompt("Rename file (the extension sets the language):", old)?.trim();
+  if (!n || n === old) return;
+  const name = uniqueName(n), f = files.find(x => x.name === old);
+  f.name = name;
+  const re = new RegExp(`((?:src|href)=["'](?:\\./)?)${old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(["'?#])`, "g");
+  for (const h of files) if (h !== f && langFor(h.name) === "html") h.content = h.content.replace(re, `$1${name}$2`);
+  const data = localStorage.getItem(appKey(old)); if (data) { localStorage.setItem(appKey(name), data); localStorage.removeItem(appKey(old)); }
+  if (active === old) active = name;
+  saveFiles(); openFile(active);
 }
 function uniqueName(n) { let name = n, i = 2; while (files.some(f => f.name === name)) name = n.replace(/(\.[^.]+)?$/, `-${i++}$1`); return name; }
 
 function refreshEngine() {
   const ready = new Set(keys.configured());
-  $("#engine").innerHTML = [`<option value="auto">✨ Auto${ready.size ? ` (${ready.size} keys)` : ""}</option>`, ...PROVIDERS.filter(p => ready.has(p.id)).map(p => `<option value="${p.id}">${p.label}</option>`)].join("");
+  $("#engine").innerHTML = [`<option value="auto">✨ Auto${ready.size ? ` (${ready.size} key${ready.size > 1 ? "s" : ""})` : ""}</option>`, ...PROVIDERS.filter(p => ready.has(p.id)).map(p => `<option value="${p.id}">${p.label}</option>`)].join("");
   $("#engine").value = where();
   engine = null;
   const first = eng().candidates("code")[0];
@@ -328,10 +385,12 @@ function refreshEngine() {
 
 function showPanel(p) { document.body.dataset.panel = p; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.p === p)); if (p === "code") view.requestMeasure(); }
 
-$("#new").onclick = () => {
-  const n = prompt("File name (the extension sets the language):", "untitled.js"); if (!n) return;
-  const name = uniqueName(n.trim()); files.push({ name, content: "" }); openFile(name); view.focus();
-};
+function newFile() {
+  const n = prompt("File name (the extension sets the language: .html, .js, .py, .css, .md…):", "untitled.html"); if (!n) return;
+  const name = uniqueName(n.trim()); files.push({ name, content: "" }); openFile(name); showPanel("code"); view.focus();
+}
+$("#new").onclick = newFile;
+$("#gupload").onchange = e => { $("#gallery").close(); $("#upload").onchange(e); };
 $("#upload").onchange = async e => {
   for (const f of e.target.files) { if (f.size > 1e6) { alert(`${f.name} is over 1 MB`); continue; } const name = uniqueName(f.name); files.push({ name, content: await f.text() }); active = name; }
   e.target.value = ""; openFile(active);
@@ -344,14 +403,243 @@ $("#skills").onclick = () => openSkills({ scope: "code" });
 attachSlash($("#ask"), "code");
 $("#engine").onchange = () => { localStorage.setItem("sv.code.engine", $("#engine").value); refreshEngine(); };
 $("#copilot").onclick = () => { localStorage.setItem("sv.code.copilot", copilotOn() ? "off" : "on"); renderCopilot(); };
-const renderCopilot = () => { $("#copilot").classList.toggle("on", copilotOn()); $("#copilot").textContent = copilotOn() ? "Copilot: on" : "Copilot: off"; };
+const renderCopilot = () => { $("#copilot").classList.toggle("on", copilotOn()); $("#copilot").textContent = copilotOn() ? "Copilot: on" : "Copilot: off"; setPill("✓", ""); };
 $("#chips").onclick = e => { const b = e.target.closest("[data-a]"); if (b) { const [mode, text] = ACTIONS[b.dataset.a]; ask(text, mode); } };
 $("#f").onsubmit = e => { e.preventDefault(); const v = $("#ask").value; $("#ask").value = ""; ask(v); };
 $("#ask").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#f").requestSubmit(); } };
 $("#tabs").onclick = e => { const b = e.target.closest("button[data-p]"); if (b) showPanel(b.dataset.p); };
 
-renderCopilot(); refreshEngine(); openFile(active); showPanel("code");
-addMsg("ai", `**Sarvaikam Code**: your AI pair programmer.\n- Type and pause: a grey suggestion appears, **Tab** accepts (Copilot-style).\n- Select code (or not) and ask a question or describe a change: you get a **diff to review** before anything is applied (Codex-style).\n- **Run** JavaScript, HTML or Python right here.\n\nType **/** for skills (e.g. \`/security-review\`, \`/tests\`) or add your own with 🧩.
+// ---------------- status bar, live preview, auto-apply ----------------
+function renderStatus() {
+  const st = view.state, s = st.selection.main, line = st.doc.lineAt(s.head);
+  $("#pos").textContent = `Ln ${line.number}, Col ${s.head - line.from + 1}${s.empty ? "" : ` (${s.to - s.from} selected)`}`;
+  $("#lang").textContent = langFor(active);
+}
+const liveOn = () => localStorage.getItem("sv.code.live") !== "off";
+const autoApply = () => localStorage.getItem("sv.code.autoapply") === "on";
+let liveTimer = null, building = false;
+function scheduleLive() {
+  if (!liveOn() || building) return;
+  if (!(["css", "markdown"].includes(langFor(active)) || previewTarget())) return;
+  clearTimeout(liveTimer); liveTimer = setTimeout(() => run({ quiet: true }), 700);
+}
+const renderToggles = () => { $("#livebtn").classList.toggle("on", liveOn()); $("#livebtn").textContent = liveOn() ? "● Live preview" : "○ Live preview off"; $("#autoapply").checked = autoApply(); };
+const toggle = (k, on) => { localStorage.setItem(k, on ? "on" : "off"); renderToggles(); };
+$("#livebtn").onclick = () => { toggle("sv.code.live", !liveOn()); if (liveOn()) run({ quiet: true }); };
+$("#autoapply").onchange = e => toggle("sv.code.autoapply", e.target.checked);
+$("#bigger").onclick = () => document.querySelector("main").classList.toggle("big");
 
-Shortcuts: ⌘/Ctrl+K ask · ⌘/Ctrl+Enter run.`);
+// ---------------- selection toolbar + inline edit (⌘I) ----------------
+const selTools = document.createElement("div"); selTools.className = "seltools"; selTools.hidden = true;
+selTools.innerHTML = `<button data-s="edit">✨ Edit <kbd>⌘I</kbd></button><button data-s="explain">💬 Explain</button><button data-s="fix">🛠 Fix</button><button data-s="tests">🧪 Tests</button>`;
+document.body.append(selTools);
+selTools.onmousedown = e => {
+  e.preventDefault();
+  const b = e.target.closest("[data-s]"); if (!b) return;
+  selTools.hidden = true;
+  if (b.dataset.s === "edit") return inlineEdit();
+  const [mode, text] = ACTIONS[b.dataset.s]; showPanel("ai"); ask(text, mode);
+};
+function placeSelTools() {
+  const s = view.state.selection.main;
+  if (s.empty || !view.hasFocus || busy || !inline.hidden) { selTools.hidden = true; return; }
+  const c = view.coordsAtPos(s.from), box = view.scrollDOM.getBoundingClientRect();
+  if (!c || c.top < box.top || c.top > box.bottom) { selTools.hidden = true; return; }
+  selTools.hidden = false;
+  selTools.style.top = `${Math.max(box.top + 2, c.top - selTools.offsetHeight - 6)}px`;
+  selTools.style.left = `${Math.max(4, Math.min(c.left, innerWidth - selTools.offsetWidth - 8))}px`;
+}
+view.scrollDOM.addEventListener("scroll", () => requestAnimationFrame(placeSelTools));
+
+const inline = document.createElement("form"); inline.className = "inline"; inline.hidden = true;
+inline.innerHTML = `<input aria-label="Describe the change"><button class="primary" title="Make the change">✨</button>`;
+document.body.append(inline);
+const inlineInput = inline.querySelector("input");
+function inlineEdit() {
+  const st = view.state, s = st.selection.main;
+  const a = st.doc.lineAt(s.from).number, b = st.doc.lineAt(s.to).number;
+  inlineInput.placeholder = s.empty ? `Change ${active}: e.g. "add input validation"` : `Change lines ${a}–${b}: e.g. "handle errors"`;
+  const c = view.coordsAtPos(s.to) || view.dom.getBoundingClientRect();
+  inline.hidden = false; selTools.hidden = true;
+  inline.style.top = `${Math.min(innerHeight - inline.offsetHeight - 8, (c.bottom ?? c.top) + 6)}px`;
+  inline.style.left = `${Math.max(4, Math.min(c.left, innerWidth - inline.offsetWidth - 8))}px`;
+  inlineInput.focus();
+}
+inline.onsubmit = e => {
+  e.preventDefault();
+  const v = inlineInput.value.trim(); inline.hidden = true; inlineInput.value = ""; view.focus();
+  if (v) { if (!autoApply()) showPanel("ai"); ask(v, "edit"); }
+};
+inlineInput.onkeydown = e => { if (e.key === "Escape") { inline.hidden = true; view.focus(); } };
+inlineInput.onblur = () => setTimeout(() => { if (!inline.contains(document.activeElement)) inline.hidden = true; }, 150);
+
+// ---------------- command palette (⌘⇧P) + quick open (⌘P) ----------------
+const ACTION_LABELS = { explain: "Explain this code", fix: "Fix bugs", tests: "Write tests", docs: "Add docs and types", refactor: "Refactor", review: "Review like a senior engineer" };
+function commands() {
+  const t = previewTarget();
+  return [
+    { icon: "✨", label: "Build an app from a description", run: openGallery },
+    { icon: "📦", label: "New from template…", run: openGallery },
+    { icon: "＋", label: "New empty file", run: newFile },
+    { icon: "▶", label: t ? `Preview ${t.name}` : `Run ${active}`, key: "⌘↵", run: () => run() },
+    { icon: "✏️", label: "Edit with AI (inline)", key: "⌘I", run: inlineEdit },
+    { icon: "💬", label: "Ask AI about this file", key: "⌘K", run: () => { showPanel("ai"); $("#ask").focus(); } },
+    ...Object.entries(ACTIONS).map(([k, [mode, text]]) => ({ icon: "🤖", label: `AI: ${ACTION_LABELS[k]}`, run: () => { showPanel("ai"); ask(text, mode); } })),
+    { icon: "🧩", label: "Skills…", run: () => openSkills({ scope: "code" }) },
+    { icon: "🔑", label: "API keys…", run: () => openKeys({ changed: refreshEngine }) },
+    { icon: "⏯", label: `Copilot suggestions: turn ${copilotOn() ? "off" : "on"}`, run: () => $("#copilot").click() },
+    { icon: "●", label: `Live preview: turn ${liveOn() ? "off" : "on"}`, run: () => $("#livebtn").click() },
+    { icon: "⚡", label: `Apply AI changes automatically: turn ${autoApply() ? "off" : "on"}`, run: () => toggle("sv.code.autoapply", !autoApply()) },
+    { icon: "#", label: "Go to line…", hint: "type :42", run: () => setTimeout(() => openPalette(paletteSource, { value: ":" })) },
+    { icon: "✎", label: `Rename ${active}`, run: () => renameFile(active) },
+    { icon: "🗑", label: `Delete ${active}`, run: () => deleteFile(active) },
+    { icon: "⇩", label: `Download ${active}`, run: () => $("#download").click() },
+    ...(t ? [
+      { icon: "📤", label: `Export ${t.name} as one HTML file`, hint: "CSS and JS inlined", run: () => exportApp(t) },
+      { icon: "↗", label: "Open the preview in a new tab", run: popout },
+      { icon: "🧹", label: `Clear data saved by ${t.name}`, run: () => { localStorage.removeItem(appKey(t.name)); run({ quiet: true }); } },
+    ] : []),
+    { icon: "⌨️", label: "Keyboard shortcuts", run: shortcuts },
+    { icon: "←", label: "Back to chat", run: () => { location.href = "./"; } },
+  ];
+}
+function paletteSource(q) {
+  if (q.startsWith(":")) {
+    const total = view.state.doc.lines, n = Math.min(parseInt(q.slice(1), 10) || 0, total);
+    return [{ icon: "#", label: n ? `Go to line ${n}` : `Type a line number (1–${total})`, run: () => n && gotoLine(n) }];
+  }
+  const cmdOnly = q.startsWith(">"), qq = (cmdOnly ? q.slice(1) : q).trim();
+  const fileItems = cmdOnly ? [] : files.map(f => ({ icon: "📄", label: f.name, hint: f.name === active ? "open" : langFor(f.name), run: () => { openFile(f.name); showPanel("code"); view.focus(); } }));
+  const all = [...fileItems, ...commands()];
+  return qq ? all.map(it => ({ it, s: fuzzyScore(qq, it.label) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s).map(x => x.it) : all;
+}
+function gotoLine(n) { const l = view.state.doc.line(n); showPanel("code"); view.dispatch({ selection: { anchor: l.from }, scrollIntoView: true }); view.focus(); }
+const palette = (cmd = true) => openPalette(paletteSource, { value: cmd ? ">" : "", placeholder: cmd ? "Run a command…" : "Go to a file, or > for commands, : for a line" });
+addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); palette(e.shiftKey); }
+  else if (e.key === "F1") { e.preventDefault(); palette(true); }
+}, true);
+$("#cmd").onclick = () => palette(true);
+function shortcuts() {
+  showPanel("ai");
+  addMsg("ai", `**Keyboard shortcuts** (Ctrl on Windows/Linux)
+- **⌘⇧P** or F1: command palette · **⌘P**: go to file (\`:\` for a line)
+- **⌘I**: edit the selection with AI · **⌘K**: ask the AI
+- **Tab**: accept a Copilot suggestion · **Esc**: dismiss it
+- **⌘↵**: run / preview · **⌘F**: find · **⌘⌥F**: replace · **⌘D**: select next match
+- **⌘/**: comment · **⌥↑/↓**: move line · **⇧⌥↓**: copy line · **⌘Z**: undo (also undoes AI changes)`);
+}
+
+function exportApp(t) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([bundleHtml(t.content, files)], { type: "text/html" }));
+  a.download = t.name; a.click();
+}
+function popout() {
+  const t = previewTarget(); if (!t) return out("warn", "Open an HTML page (or a file it uses) to preview it in a new tab.");
+  const w = open("", "_blank"); if (!w) return alert("Allow pop-ups for this site to open the preview in a new tab.");
+  w.document.write(`<!doctype html><title>${esc(t.name)} · preview</title><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block}</style><iframe sandbox="allow-scripts allow-modals allow-forms"></iframe>`);
+  w.document.close();
+  w.document.querySelector("iframe").srcdoc = previewDoc(t);
+  w.opener = null;
+}
+$("#popout").onclick = popout;
+
+// ---------------- low-code: ✨ Build + templates ----------------
+const BUILD_SYSTEM = `You are Sarvaikam Builder, an expert front-end engineer and product designer.
+Build exactly what the user describes as ONE self-contained HTML file: semantic HTML, one <style> block, one <script> block.
+- It must work by just opening the file: no build step, no frameworks, no external libraries, fonts or images unless the user asks (use emoji or inline SVG for icons; draw charts with <canvas> or SVG).
+- Clean, modern design: CSS variables, generous spacing, rounded corners, a clear visual hierarchy, light and dark mode via prefers-color-scheme.
+- Responsive down to 360px-wide phones; accessible (labels, focus states, good contrast, keyboard use).
+- If the app holds user data, save it in localStorage and load it on start. Include realistic sample content (Indian context is fine: ₹, Indian names), never lorem ipsum.
+- No alert()/prompt()/confirm(); show messages in the page. Handle empty and invalid input.
+Reply with ONE short sentence about what you built, then the complete file in ONE \`\`\`html block. Nothing after the block.`;
+const FOLLOWUPS = ["Polish the design", "Add a dark mode toggle", "Make it work great on phones", "Add a way to export the data as CSV"];
+
+function openGallery() {
+  if (!$("#tgrid").childElementCount) {
+    $("#ideas").innerHTML = IDEAS.map(i => `<button class="chip" type="button">${esc(i)}</button>`).join("");
+    $("#tgrid").innerHTML = TEMPLATES.map(t => `<button class="tcard" type="button" data-t="${t.id}"><b>${t.icon} ${esc(t.name)}</b><span>${esc(t.desc)}</span></button>`).join("");
+  }
+  const c = ready() ? eng().candidates("code")[0] : null;
+  $("#buildnote").textContent = c ? `Uses ${routeText({ provider: c, model: modelFor(c, keys.get(c), "code") })} · ⌘/Ctrl+Enter` : ready() ? "" : "Needs an API key (any provider). Templates work without one.";
+  $("#gallery").showModal(); $("#idea").focus();
+}
+$("#ideas").onclick = e => { const b = e.target.closest("button"); if (b) { $("#idea").value = b.textContent; $("#idea").focus(); } };
+$("#tgrid").onclick = e => { const b = e.target.closest("[data-t]"); if (b) useTemplate(TEMPLATES.find(t => t.id === b.dataset.t)); };
+$("#gobuild").onclick = () => build($("#idea").value);
+$("#idea").onkeydown = e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) build($("#idea").value); };
+$("#gclose").onclick = () => $("#gallery").close();
+$("#gnew").onclick = () => { $("#gallery").close(); newFile(); };
+$("#build").onclick = openGallery;
+
+async function useTemplate(t) {
+  try {
+    const added = await loadTemplate(t, uniqueName);
+    files.push(...added); $("#gallery").close();
+    openFile(added[0].name); showPanel("code");
+    addMsg("ai", `Started from the **${t.name}** template (${added.map(f => `\`${f.name}\``).join(", ")}). Edit the code and the preview updates, or ask for changes, e.g. “add a search box”.`);
+    if (previewTarget()) run({ quiet: true });
+  } catch (e) { alert(e.message); }
+}
+
+async function build(desc) {
+  desc = String(desc).trim();
+  if (!desc) return $("#idea").focus();
+  if (busy) return;
+  $("#gallery").close();
+  if (!ready()) { showPanel("ai"); addMsg("ai", "Building an app needs an API key: any provider works, and the provider is detected from the key. Or start from a template (✨ Build → templates), which needs no key.").querySelector(".body").append(keyButton()); return; }
+  const pre = await hooks.run("pre_input", { value: desc });
+  addMsg("me", desc, "build");
+  if (pre.blocked) { addMsg("ai", pre.reply || "I can't help with that."); return; }
+  const name = uniqueName(appFileName(desc));
+  files.push({ name, content: "" }); openFile(name); showPanel("code");
+  busy = building = true; $("#send").disabled = true;
+  const box = addMsg("ai", ""), body = box.querySelector(".body"); body.classList.add("cursor");
+  const t0 = performance.now();
+  let raw = "", lastPaint = 0;
+  const paint = () => {
+    const code = extractCode(raw); if (code == null) return;
+    const f = files.find(x => x.name === name); if (!f) return;
+    if (active === name) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: code }, selection: { anchor: code.length }, scrollIntoView: true, userEvent: "input.ai" });
+    else { f.content = code; saveFiles(); }
+  };
+  try {
+    const stream = await eng().chat.completions.create({ task: "code", max_tokens: 8192, temperature: 0.4, messages: [
+      { role: "system", content: BUILD_SYSTEM }, { role: "user", content: pre.value },
+    ] });
+    for await (const c of stream) {
+      raw += c.choices[0]?.delta?.content ?? "";
+      body.innerHTML = md(streamingView(raw)); scrollAi();
+      if (performance.now() - lastPaint > 150) { lastPaint = performance.now(); paint(); }
+    }
+    raw = raw.replace(/<think>[\s\S]*?<\/think>/g, "");
+    if (extractCode(raw) == null) throw new Error("No code came back. Try describing the app differently, or start from a template.");
+    paint();
+    const post = await hooks.run("post_output", { value: raw.replace(/```[\s\S]*?(```|$)/g, "").trim(), userText: desc, toolsRun: [] });
+    body.innerHTML = md(`${post.value || "Here it is."}\n\nBuilt **${name}** and it's running in the preview. Ask for changes below, or try:`);
+    const chips = document.createElement("div"); chips.className = "ideas";
+    for (const f of FOLLOWUPS) { const b = document.createElement("button"); b.className = "chip"; b.textContent = f; b.onclick = () => ask(f, "edit"); chips.append(b); }
+    body.append(chips);
+    box.querySelector(".meta").textContent = `${routeText(eng().lastRoute)} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+    thread.push({ role: "user", content: `Build: ${desc}` }, { role: "assistant", content: `Built ${name}.` });
+    building = false; run();
+    await log(`Build: ${desc}`, post.value, eng().lastRoute);
+  } catch (e) {
+    body.innerHTML = md(`**Error:** ${e.message || e}`);
+    if (e.noKeys || /rejected the key|no credit/.test(e.message)) body.append(keyButton());
+    const f = files.find(x => x.name === name);
+    if (f && !f.content.trim() && files.length > 1) { files = files.filter(x => x !== f); active = files[0].name; saveFiles(); openFile(active); }
+  } finally { building = false; busy = false; $("#send").disabled = false; body.classList.remove("cursor"); scrollAi(); }
+}
+
+const firstVisit = !localStorage.getItem("sv.code.files");
+renderCopilot(); renderToggles(); refreshEngine(); openFile(active); showPanel("code");
+addMsg("ai", `**Sarvaikam Code**: AI pair programmer and app builder.
+- **✨ Build**: describe an app in plain words and watch it get written and run, or start from a template.
+- **Copilot**: type and pause; **Tab** accepts the grey suggestion.
+- **⌘I**: select code and say what to change (or use the buttons that appear over a selection). You review a **diff** first, unless you tick *Apply AI changes automatically*.
+- **Live preview** for HTML, CSS and Markdown; **▶ Run** for JavaScript and Python too.
+- **⌘⇧P**: every command · **⌘P**: jump to a file · **/** for skills like \`/security-review\`.`);
 if (!ready()) $("#msgs").lastElementChild.querySelector(".body").append(keyButton());
+if (location.hash === "#build" || firstVisit) openGallery();

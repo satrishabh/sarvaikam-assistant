@@ -38,3 +38,35 @@ test("streaming view hides code while it is being written", () => {
   assert.equal(streamingView("Adding a check.\n```js\nline1\nline2"), "Adding a check.\n\n⌨️ _writing code… 2 lines_");
   assert.equal(langFor("a/b/main.PY"), "python");
 });
+
+import { fuzzyScore, bundleHtml, htmlReferences, appFileName } from "./codeutil.js";
+
+test("fuzzyScore ranks substrings and word starts above scattered letters", () => {
+  assert.equal(fuzzyScore("zz", "run file"), -1);
+  assert.ok(fuzzyScore("run", "Run file") > fuzzyScore("run", "Toggle Copilot (turn)"));
+  assert.ok(fuzzyScore("tc", "Toggle Copilot") > 0);
+  assert.equal(fuzzyScore("", "anything"), 0);
+});
+
+test("bundleHtml inlines local CSS and JS, keeps attributes and remote links", () => {
+  const files = [{ name: "style.css", content: "body{color:red}" }, { name: "app.js", content: "console.log('</script>')" }];
+  const out = bundleHtml(`<link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="https://x.com/a.css"><script type="module" src="app.js"></script><script src="missing.js"></script>`, files);
+  assert.match(out, /<style>\/\* style.css \*\/\nbody\{color:red\}/);
+  assert.match(out, /https:\/\/x.com\/a.css/);
+  assert.match(out, /<script type="module">\nconsole.log\('<\\\/script>'\)/);
+  assert.match(out, /<script src="missing.js"><\/script>/);
+  assert.ok(htmlReferences(`<script src="./app.js?v=2"></script>`, "app.js"));
+  assert.ok(!htmlReferences(`<script src="myapp.js"></script>`, "app.js"));
+});
+
+test("appFileName", () => {
+  assert.equal(appFileName("Build me an expense tracker with categories"), "expense-tracker.html");
+  assert.equal(appFileName("!!!"), "app.html");
+});
+
+import { injectHead } from "./codeutil.js";
+test("injectHead keeps the doctype first", () => {
+  assert.equal(injectHead("<!doctype html><html><head><title>x</title>", "<S>"), "<!doctype html><html><head><S><title>x</title>");
+  assert.equal(injectHead("<!DOCTYPE html><h1>hi</h1>", "<S>"), "<!DOCTYPE html><S><h1>hi</h1>");
+  assert.equal(injectHead("<h1>hi</h1>", "<S>"), "<!doctype html><S><h1>hi</h1>");
+});

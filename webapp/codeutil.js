@@ -91,3 +91,51 @@ export function hunks(diff, ctx = 3) {
 }
 
 export const diffStats = diff => ({ added: diff.filter(d => d.op === "+").length, removed: diff.filter(d => d.op === "-").length });
+
+/** Fuzzy match for the command palette: -1 = no match, higher = better. */
+export function fuzzyScore(query, text) {
+  const q = String(query).toLowerCase().trim(), t = String(text).toLowerCase();
+  if (!q) return 0;
+  const at = t.indexOf(q);
+  if (at >= 0) return 1000 - at + (at === 0 || /[\s\-_./]/.test(t[at - 1]) ? 200 : 0) - t.length * 0.1;
+  let score = 0, j = 0, prev = -2;
+  for (let i = 0; i < t.length && j < q.length; i++) {
+    if (t[i] !== q[j]) continue;
+    score += (i === prev + 1 ? 5 : 1) + (i === 0 || /[\s\-_./]/.test(t[i - 1]) ? 3 : 0);
+    prev = i; j++;
+  }
+  return j === q.length ? score : -1;
+}
+
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const localName = href => href.replace(/^\.\//, "").split(/[?#]/)[0];
+
+/** Does this HTML link to `name` (as a stylesheet or script)? */
+export const htmlReferences = (html, name) => new RegExp(`(src|href)=["'](\\./)?${escRe(name)}([?#][^"']*)?["']`, "i").test(html);
+
+/** Inline local stylesheets and scripts (from the editor's files) so a multi-file project runs as one page. */
+export function bundleHtml(html, files) {
+  const find = href => files.find(f => f.name === localName(href));
+  return String(html)
+    .replace(/<link\b[^>]*\bhref=["']([^"']+)["'][^>]*>/gi, (m, href) => {
+      const f = /stylesheet/i.test(m) && find(href);
+      return f ? `<style>/* ${f.name} */\n${f.content.replace(/<\/style/gi, "<\\/style")}\n</style>` : m;
+    })
+    .replace(/<script\b([^>]*?)\s*\bsrc=["']([^"']+)["']([^>]*)>\s*<\/script>/gi, (m, a, src, b) => {
+      const f = find(src);
+      return f ? `<script${a}${b}>\n${f.content.replace(/<\/script/gi, "<\\/script")}\n</script>` : m;
+    });
+}
+
+/** A file name for an app described in words: "An expense tracker with categories" -> "expense-tracker.html". */
+export function appFileName(description, ext = "html") {
+  const skip = new Set("a an the my me i for with and of to in on that which please make build create write generate simple small basic app page website web site tool".split(" "));
+  const w = String(description).toLowerCase().match(/[a-z0-9]+/g)?.filter(x => !skip.has(x)).slice(0, 2) ?? [];
+  return `${w.join("-") || "app"}.${ext}`;
+}
+
+/** Put `snippet` at the start of <head> (so it runs first) without knocking the page into quirks mode. */
+export function injectHead(html, snippet) {
+  const s = String(html), m = s.match(/<head\b[^>]*>/i) || s.match(/<html\b[^>]*>/i) || s.match(/<!doctype[^>]*>/i);
+  return m ? s.slice(0, m.index + m[0].length) + snippet + s.slice(m.index + m[0].length) : `<!doctype html>${snippet}${s}`;
+}

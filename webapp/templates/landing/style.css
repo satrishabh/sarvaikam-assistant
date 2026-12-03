@@ -1,0 +1,21 @@
+:root { --bg: #fffaf3; --ink: #2b2118; --muted: #7a6b5d; --accent: #c2581c; --card: #fff; --line: #f0e4d6; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1a1511; --ink: #f6ece2; --muted: #b9a998; --card: #241d18; --line: #3a2f27; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 17px/1.6 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+a { color: inherit; }
+.nav { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; max-width: 1040px; margin: 0 auto; }
+.nav nav { display: flex; gap: 18px; align-items: center; } .nav a { text-decoration: none; color: var(--muted); }
+.btn { display: inline-block; background: var(--accent); color: #fff !important; padding: 10px 18px; border-radius: 999px; border: 0; font: inherit; text-decoration: none; cursor: pointer; }
+.btn.big { padding: 14px 26px; font-size: 18px; }
+.hero { text-align: center; padding: 72px 24px 56px; }
+.hero h1 { font-size: clamp(32px, 6vw, 56px); line-height: 1.1; margin: 0 0 16px; }
+.hero p { color: var(--muted); font-size: 19px; margin: 0 0 28px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; max-width: 1040px; margin: 0 auto; padding: 24px; }
+article { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+article span { font-size: 30px; } article h3 { margin: 8px 0 4px; } article p { margin: 0; color: var(--muted); }
+.plan { text-align: center; } .plan.pop { border-color: var(--accent); box-shadow: 0 10px 30px #c2581c22; }
+.price { font-size: 32px; font-weight: 700; color: var(--ink) !important; margin: 8px 0 !important; } .price small { font-size: 15px; color: var(--muted); font-weight: 400; }
+.join { text-align: center; padding: 56px 24px; }
+.join form { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.join input { font: inherit; padding: 10px 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: inherit; min-width: 260px; }
+footer { text-align: center; color: var(--muted); padding: 24px; font-size: 14px; }

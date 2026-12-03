@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3a5ccc">
-<title>Sarvaikam Code: AI pair programmer in your browser</title>
-<meta name="description" content="A free Copilot / Codex-style code editor in your browser: inline AI autocomplete, ask or change code with a reviewable diff, run JavaScript, HTML and Python. Works with Claude, OpenAI, Gemini, Azure, AWS Bedrock, Hugging Face, Groq and more using your own key.">
+<title>Sarvaikam Code: AI pair programmer and app builder in your browser</title>
+<meta name="description" content="A free Copilot / Cursor-style code editor and low-code app builder in your browser: describe an app and watch it get built, start from templates, inline AI autocomplete, ⌘I inline edits, ask or change code with a reviewable diff, run JavaScript, HTML and Python. Works with Claude, OpenAI, Gemini, Azure, AWS Bedrock, Hugging Face, Groq and more using your own key.">
 <meta property="og:title" content="Sarvaikam Code: AI pair programmer in your browser">
 <meta property="og:description" content="Copilot-style autocomplete + Codex-style edits with diffs. Bring your own key for any AI provider. No install, no sign-up.">
 <style>
@@ -36,7 +36,7 @@
   .file.on { background: var(--soft); color: var(--accent); }
   .file button { border: 0; background: none; color: var(--muted); padding: 0 4px; visibility: hidden; }
   .file:hover button { visibility: visible; }
-  main { grid-area: main; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; min-width: 0; }
+  main { grid-area: main; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; min-height: 0; min-width: 0; }
   #editor { min-height: 0; overflow: hidden; }
   #editor .cm-editor { height: 100%; font-size: 13.5px; }
   #editor .cm-scroller { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
@@ -70,6 +70,40 @@
   #selinfo { font-size: 11.5px; color: var(--muted); padding: 6px 12px 0; }
   #f { position: relative; display: flex; gap: 6px; padding: 8px 12px calc(env(safe-area-inset-bottom) + 10px); }
   #ask { flex: 1; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); resize: none; min-height: 40px; max-height: 160px; }
+
+  #build { background: linear-gradient(135deg, #3a5ccc, #8a4bd6); color: #fff; border-color: transparent; }
+  #status { display: flex; gap: 14px; align-items: center; padding: 3px 10px; font-size: 11.5px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+  #status button { border: 0; background: none; padding: 0; font-size: 11.5px; color: var(--muted); }
+  #status button.on { color: var(--accent); }
+  #status .sp { flex: 1; }
+  main.big .outwrap { max-height: 72vh; } main.big #frame { height: 60vh; }
+  #frame { resize: vertical; }
+  .opts { font-size: 11.5px; color: var(--muted); padding: 6px 12px 0; display: flex; gap: 4px; align-items: center; }
+  .palette { position: fixed; inset: 0; z-index: 60; background: #0003; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+  .pbox { width: min(620px, 94vw); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 50px #0004; overflow: hidden; }
+  .pbox input { width: 100%; font: inherit; font-size: 15px; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); outline: none; }
+  .plist { max-height: 50vh; overflow: auto; padding: 4px; }
+  .pi { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
+  .pi.on { background: var(--soft); } .pic { width: 20px; text-align: center; } .plabel { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .phint { color: var(--muted); font-size: 12px; } .pempty { padding: 12px; color: var(--muted); font-size: 13px; }
+  kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; color: var(--muted); }
+  .seltools { position: fixed; z-index: 30; display: flex; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 6px 20px #0002; }
+  .seltools button { border: 0; padding: 4px 9px; font-size: 12.5px; background: none; }
+  .seltools button:hover { background: var(--soft); color: var(--accent); }
+  .inline { position: fixed; z-index: 31; width: min(520px, 92vw); display: flex; gap: 6px; padding: 6px; background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 30px #0003; }
+  .inline input { flex: 1; font: inherit; font-size: 13.5px; padding: 6px 8px; border: 0; background: transparent; color: var(--ink); outline: none; }
+  dialog.gallery { width: min(860px, 96vw); max-height: 92vh; border: 1px solid var(--line); border-radius: 16px; padding: 0; background: var(--bg); color: var(--ink); }
+  dialog.gallery::backdrop { background: #0006; }
+  .gallery .gin { padding: 18px 22px 22px; }
+  .gallery h2 { margin: 0 0 4px; font-size: 19px; } .gallery h3 { font-size: 14px; margin: 20px 0 8px; color: var(--muted); font-weight: 600; }
+  .gallery p { margin: 0 0 10px; color: var(--muted); font-size: 13.5px; }
+  .gallery textarea { width: 100%; min-height: 84px; font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); resize: vertical; }
+  .ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+  .brow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .tcard { text-align: left; display: grid; gap: 2px; padding: 12px; border-radius: 12px; background: var(--panel); }
+  .tcard:hover { border-color: var(--accent); } .tcard b { font-size: 14px; } .tcard span { font-size: 12px; color: var(--muted); }
+  .gclose { position: absolute; top: 12px; right: 14px; }
   #tabs { display: none; }
   [hidden] { display: none !important; }
   @media (max-width: 1000px) { body { grid-template-columns: 160px minmax(0, 1fr) 320px; } #route { display: none; } }
@@ -81,8 +115,8 @@
     aside.files, main, aside.ai { grid-area: pane; display: none; border: 0; }
     body[data-panel="files"] aside.files, body[data-panel="code"] main, body[data-panel="output"] main, body[data-panel="ai"] aside.ai { display: flex; flex-direction: column; }
     body[data-panel="code"] main, body[data-panel="output"] main { display: grid; }
-    body[data-panel="output"] #editor { display: none; }
-    body[data-panel="output"] main { grid-template-rows: 1fr; }
+    body[data-panel="output"] #editor, body[data-panel="output"] #status { display: none; }
+    body[data-panel="output"] main { grid-template-rows: 1fr; } body[data-panel="output"] #frame { height: 55vh; }
     body[data-panel="output"] .outwrap { max-height: none; }
     body[data-panel="code"] .outwrap { display: none; }
     header h1 { display: none; }
@@ -93,9 +127,11 @@
 <header>
   <a href="./">← Chat</a>
   <h1>⌨️ Sarvaikam Code</h1>
+  <button id="build" title="Describe an app, or start from a template">✨ Build</button>
   <span id="fname"></span>
   <span id="route"></span>
   <select id="engine" title="Which AI answers"></select>
+  <button id="cmd" title="Command palette (⌘/Ctrl+Shift+P) · Go to file (⌘/Ctrl+P)">⌘ Commands</button>
   <button id="keys">🔑</button>
   <button id="skills" title="Skills: reusable instructions">🧩</button>
   <button id="copilot" title="Inline AI suggestions while you type">Copilot</button>
@@ -109,10 +145,11 @@
 <main>
   <div id="editor"></div>
   <div class="outwrap">
-    <div class="outbar"><span>Output</span><button id="fixerr" hidden>🛠 Fix with AI</button><button id="stop">Stop</button></div>
-    <iframe id="frame" sandbox="allow-scripts allow-modals" hidden title="Program output"></iframe>
+    <div class="outbar"><span>Output</span><button id="fixerr" hidden>🛠 Fix with AI</button><button id="popout" title="Open the preview in a new tab">↗ New tab</button><button id="bigger" title="Bigger preview">⤢</button><button id="stop">Stop</button></div>
+    <iframe id="frame" sandbox="allow-scripts allow-modals allow-forms" hidden title="Program output"></iframe>
     <div id="out"><div class="o muted">Press ▶ Run to execute JavaScript, HTML or Python.</div></div>
   </div>
+  <div id="status"><span id="pos"></span><span id="lang"></span><span id="saved"></span><span class="sp"></span><button id="livebtn" title="Re-run the preview as you type (HTML, CSS, Markdown)">● Live preview</button><span id="cpstat"></span></div>
 </main>
 <aside class="ai">
   <div id="msgs"></div>
@@ -120,9 +157,22 @@
     <button class="chip" data-a="explain">Explain</button><button class="chip" data-a="fix">Fix bugs</button><button class="chip" data-a="tests">Write tests</button>
     <button class="chip" data-a="docs">Document</button><button class="chip" data-a="refactor">Refactor</button><button class="chip" data-a="review">Review</button>
   </div>
+  <label class="opts"><input type="checkbox" id="autoapply"> Apply AI changes automatically (⌘/Ctrl+Z undoes)</label>
   <div id="selinfo"></div>
-  <form id="f"><textarea id="ask" rows="1" placeholder="Ask, or describe a change… (/ for skills, ⌘/Ctrl+K)"></textarea><button id="send" class="primary">Send</button></form>
+  <form id="f"><textarea id="ask" rows="1" placeholder="Ask, or describe a change… (/ skills · ⌘I)"></textarea><button id="send" class="primary">Send</button></form>
 </aside>
+<dialog class="gallery" id="gallery"><div class="gin">
+  <button class="gclose" id="gclose" aria-label="Close">✕</button>
+  <h2>✨ Build something</h2>
+  <p>Describe an app or page in plain words. The AI writes it into the editor and shows it running; then ask for changes like “add a dark mode”.</p>
+  <textarea id="idea" placeholder="e.g. An expense tracker with categories, monthly totals and a pie chart"></textarea>
+  <div class="ideas" id="ideas"></div>
+  <div class="brow"><button class="primary" id="gobuild">✨ Build it</button><span class="muted" id="buildnote"></span></div>
+  <h3>Or start from a template (no AI or key needed)</h3>
+  <div class="tgrid" id="tgrid"></div>
+  <h3>Or an empty file</h3>
+  <div class="brow"><button id="gnew">＋ New empty file</button><label class="chip" style="cursor:pointer">⇪ Open files from your computer<input type="file" id="gupload" multiple hidden></label></div>
+</div></dialog>
 <script type="module" src="./code.js"></script>
 </body>
 </html>

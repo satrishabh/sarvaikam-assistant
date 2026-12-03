@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workshop sign-up</title>
+<style>
+  :root { --bg: #f6f7fb; --card: #fff; --ink: #1d1d1f; --muted: #6e6e73; --line: #e1e3ec; --accent: #3a5ccc; --bad: #e03131; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #16171b; --card: #1f2126; --ink: #ececf1; --muted: #9a9aa3; --line: #2e3037; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 32px 16px; }
+  main { max-width: 560px; margin: 0 auto; display: grid; gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+  h1 { margin: 0 0 4px; font-size: 22px; } p { margin: 0 0 12px; color: var(--muted); }
+  label { display: grid; gap: 4px; font-size: 14px; margin-bottom: 12px; }
+  input, select { font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; }
+  input:user-invalid { border-color: var(--bad); }
+  .err { color: var(--bad); font-size: 13px; min-height: 18px; }
+  button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; } td, th { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); }
+  .row { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+</style>
+</head>
+<body>
+<main>
+  <form class="card" id="form" novalidate>
+    <h1>📝 Workshop sign-up</h1>
+    <p>Saturday 10 am · Community hall</p>
+    <label>Full name<input name="name" required minlength="2" autocomplete="name"></label>
+    <label>Email<input name="email" type="email" required autocomplete="email"></label>
+    <label>Phone (10 digits)<input name="phone" inputmode="numeric" pattern="[6-9][0-9]{9}" required></label>
+    <label>Session<select name="session"><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select></label>
+    <div class="err" id="err" role="alert"></div>
+    <button>Register</button>
+  </form>
+  <section class="card">
+    <div class="row"><h1 id="count">Registrations</h1><button class="ghost" id="csv">⇩ Download CSV</button></div>
+    <table><thead><tr><th>Name</th><th>Email</th><th>Session</th></tr></thead><tbody id="list"></tbody></table>
+  </section>
+</main>
+<script>
+  const KEY = "signups";
+  const entries = JSON.parse(localStorage.getItem(KEY) || "[]");
+  const form = document.getElementById("form");
+
+  function render() {
+    document.getElementById("count").textContent = `Registrations (${entries.length})`;
+    const list = document.getElementById("list"); list.innerHTML = "";
+    for (const e of entries) {
+      const tr = list.insertRow();
+      for (const k of ["name", "email", "session"]) tr.insertCell().textContent = e[k];
+    }
+  }
+  form.onsubmit = e => {
+    e.preventDefault();
+    const bad = [...form.elements].find(el => el.willValidate && !el.checkValidity());
+    if (bad) { document.getElementById("err").textContent = `Please check “${bad.closest("label").firstChild.textContent.trim()}”.`; bad.focus(); return; }
+    entries.push({ ...Object.fromEntries(new FormData(form)), at: new Date().toISOString() });
+    localStorage.setItem(KEY, JSON.stringify(entries));
+    form.reset(); document.getElementById("err").textContent = ""; render();
+  };
+  document.getElementById("csv").onclick = () => {
+    const cols = ["name", "email", "phone", "session", "at"];
+    const cell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = [cols.join(","), ...entries.map(e => cols.map(c => cell(e[c])).join(","))].join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "signups.csv"; a.click();
+  };
+  render();
+</script>
+</body>
+</html>
