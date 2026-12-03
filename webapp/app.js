@@ -3,7 +3,9 @@ import { makeTools, parseToolCalls, stripToolCalls, confirmAction, ACTION_TOOLS 
 import { Hooks, installGuardrails } from "./hooks.js";
 import { openStore } from "./db-client.js";
 import { formatContext } from "./store.js";
-import { createCloudEngine, CLOUD_MODELS, HF_TOKEN_PAGE } from "./cloud.js";
+import { md, esc } from "./md.js";
+import { createAutoEngine, byId, detectProvider, PROVIDERS, HF_TOKEN_PAGE, modelFor } from "./providers.js";
+import { keys, openKeys, keyCount, test as testKey } from "./keys.js";
 
 // Families shown in the picker; the q4f16 / q4f32 build is chosen per device.
 const FAMILIES = [
@@ -36,12 +38,13 @@ const HISTORY_CHARS = () => (IS_MOBILE || GPU.low ? 3000 : 9000);
 const $ = s => document.querySelector(s);
 const T = makeTools(localStorage);
 let engine = null, loadedModel = null, busy = false, HAS_GPU = false;
-// Where the AI runs: "device" (WebLLM on WebGPU, private, downloads a model) or
-// "cloud" (Hugging Face Inference Providers with the user's own token: nothing to download).
-const where = () => localStorage.getItem("sv.engine") || "cloud";
-const hfToken = () => localStorage.getItem("sv.hf-token") || "";
-const cloudModel = () => localStorage.getItem("sv.cloud-model") || CLOUD_MODELS[0].id;
-const activeModel = () => where() === "cloud" ? cloudModel() : $("#model").value;
+// Where the AI runs: "auto" (best provider you have a key for, with fail-over), one provider's
+// id, or "device" (WebLLM on WebGPU: private, downloads a model).
+const where = () => { const w = localStorage.getItem("sv.engine"); return !w || w === "cloud" ? "auto" : w; };
+const isCloud = () => where() !== "device";
+const cloudReady = () => where() === "auto" ? keyCount() > 0 : keys.ready(where());
+const activeModel = () => isCloud() ? (loadedModel || where()) : $("#model").value;
+const routeLabel = r => `via ${byId(r.provider)?.label.replace(/ \(.*\)$/, "")} · ${r.model}`;
 let store = null, dbMode = "starting";
 let chat = null;   // { id, title, messages: [{ role, content, show, call?, dbId?, rating? }] }
 const hooks = new Hooks(e => store?.logEvent({ ...e, conversation_id: chat?.id ?? null }).catch(() => {}));
@@ -122,13 +125,17 @@ function ensureEngine() {
 }
 
 async function loadSelected() {
-  if (where() === "cloud") {
-    if (!hfToken()) throw new Error("Add your Hugging Face token in ⚙ Settings first.");
-    if (!(engine?.kind === "cloud" && engine.model === cloudModel() && engine.token === hfToken())) {
-      engine = { ...createCloudEngine({ token: hfToken(), model: cloudModel() }), token: hfToken() };
-      loadedModel = cloudModel();
+  if (isCloud()) {
+    if (!cloudReady()) throw new Error("No API key added yet. Open 🔑 API keys to add one.");
+    if (!(engine?.kind === "cloud" && engine.where === where())) {
+      engine = createAutoEngine({ keys, only: where() === "auto" ? null : where(),
+        onRoute: r => { loadedModel = `${r.provider}:${r.model}`; } });
+      engine.where = where();
     }
-    setStatus(`Ready: ${cloudModel().split("/")[1]} via Hugging Face · no download`, 1);
+    const first = engine.candidates("chat")[0];
+    setStatus(where() === "auto"
+      ? `Ready: Auto across ${keyCount()} provider${keyCount() > 1 ? "s" : ""} (first: ${byId(first).label} · ${modelFor(first, keys.get(first), "chat")})`
+      : `Ready: ${byId(first).label} · ${modelFor(first, keys.get(first), "chat")}`, 1);
     return engine;
   }
   if (engine?.kind === "cloud") { engine = null; loadedModel = null; }
@@ -221,9 +228,9 @@ async function send(text) {
     const notes = inCtx.notes.length ? `[Safety notes: ${inCtx.notes.join(" ")}]\n` : "";
     const promptFor = m => m === userMsg && (context || notes) ? `${notes}${context ? context + "\n\n[User message]\n" : ""}${m.content}` : m.content;
 
-    if (where() === "cloud" && !hfToken() && !(await askForToken(bubble))) {
+    if (isCloud() && !cloudReady() && !(await askForKey(bubble))) {
       const reply = { role: "assistant", show: true, model: "none",
-        content: "No problem. Add a Hugging Face token in ⚙ Settings, or switch to **On this device** there." };
+        content: "No problem. Add a key any time with **🔑 API keys** in ⚙ Settings, or switch to **On this device** there." };
       bubble.innerHTML = md(reply.content); chat.messages.push(reply); await persist(reply);
       return finish(box, parts, reply);
     }
@@ -249,7 +256,7 @@ async function send(text) {
         ...history.map(m => ({ role: m.role, content: promptFor(m) }))];
       let raw = "", t0 = performance.now(), tokens = 0;
       const stream = await eng.chat.completions.create(eng.kind === "cloud"
-        ? { messages: msgs, stream: true, temperature: 0.6, top_p: 0.9, max_tokens: 1500, stop: ["<tool_response>"] }
+        ? { messages: msgs, stream: true, temperature: 0.6, max_tokens: 4096, stop: ["<tool_response>"], task: "chat" }
         : { messages: msgs, stream: true, temperature: 0.7, top_p: 0.9, max_tokens: 1024,
             extra_body: { enable_thinking: false }, stream_options: { include_usage: true },
             stop: ["<|im_start|>", "<|im_end|>", "<tool_response>"] });
@@ -259,7 +266,7 @@ async function send(text) {
         if (chunk.usage) tps = chunk.usage.extra?.decode_tokens_per_s ?? tokens / ((performance.now() - t0) / 1000);
       }
       raw = raw.split("<|im_start|>")[0].replace(/<think>[\s\S]*?<\/think>/g, "");
-      if (eng.kind === "cloud") tps = tokens / ((performance.now() - t0) / 1000);
+      if (eng.kind === "cloud") { tps = tokens / ((performance.now() - t0) / 1000); if (eng.lastRoute) box.dataset.route = routeLabel(eng.lastRoute); }
       const calls = answerMode ? [] : parseToolCalls(raw);
       if (answerMode && !stripToolCalls(raw) && lastResults.length) raw = lastResults.join("\n\n");  // model said nothing: show results
       if (!calls.length) {
@@ -317,22 +324,29 @@ async function send(text) {
   return finish(box, parts, final);
 }
 
-// Cloud mode without a token: ask inline, right in the chat.
-async function askForToken(bubble) {
+// No key yet: ask inline, right in the chat. Any provider's key works; it is auto-detected.
+async function askForKey(bubble) {
   bubble.classList.remove("cursor");
-  bubble.innerHTML = `<p>No model download needed: Sarvaikam can answer through <b>Hugging Face</b> using your own free token.</p>
-    <ol><li><a href="${HF_TOKEN_PAGE}" target="_blank" rel="noopener">Create a token</a> (sign in, keep “Make calls to Inference Providers” ticked, Create).</li>
-    <li>Paste it here:</li></ol>
-    <p><input class="tok" type="password" placeholder="hf_…" autocomplete="off" spellcheck="false"> <button class="dl yes">Save</button> <button class="dl no">Not now</button></p>
-    <p class="hint">The token stays in this browser and is only sent to huggingface.co. Messages go to Hugging Face to be answered.</p>`;
+  const free = ["huggingface", "gemini", "groq", "openrouter"].map(byId);
+  bubble.innerHTML = `<p>No model download needed: paste an API key from <b>any</b> AI provider and Sarvaikam answers through it. The provider is detected from the key.</p>
+    <p class="hint" style="text-align:left">Free options:</p>
+    <div class="quick">${free.map(p => `<a href="${p.keyUrl}" target="_blank" rel="noopener"><button type="button" class="dl no">${p.label} ↗</button></a>`).join("")}</div>
+    <p><input class="tok" type="password" placeholder="Paste a key: hf_…, sk-ant-…, sk-…, AIza…, gsk_…" autocomplete="off" spellcheck="false"> <button class="dl yes">Save</button></p>
+    <p><button class="dl no more">More providers (Azure, AWS Bedrock…)</button> <button class="dl no skip">Not now</button></p>
+    <p class="hint">Keys stay in this browser and go only to that provider.</p>`;
   const ok = await new Promise(res => {
-    bubble.querySelector(".yes").onclick = () => { const t = bubble.querySelector(".tok").value.trim(); if (/^hf_\w{20,}$/.test(t)) { saveToken(t); res(true); } else bubble.querySelector(".tok").focus(); };
-    bubble.querySelector(".no").onclick = () => res(false);
+    const inp = bubble.querySelector(".tok");
+    bubble.querySelector(".yes").onclick = () => {
+      const k = inp.value.trim(), id = detectProvider(k);
+      if (!id) { inp.value = ""; inp.placeholder = "Not recognised: use “More providers” to paste it in the right place"; return; }
+      keys.set(id, { key: k }); testKey(id); res(true);
+    };
+    bubble.querySelector(".more").onclick = () => openKeys({ changed: () => { refreshWhere(); if (cloudReady()) res(true); } });
+    bubble.querySelector(".skip").onclick = () => res(false);
   });
   bubble.innerHTML = ""; bubble.classList.add("cursor");
   return ok;
 }
-function saveToken(t) { localStorage.setItem("sv.hf-token", t); $("#hftoken").value = t; }
 
 // Phones never download a model without an explicit tap (it's ~2 GB of data).
 async function consentToDownload(bubble) {
@@ -351,7 +365,7 @@ async function consentToDownload(bubble) {
 function finish(box, parts, final) {
   parts.querySelectorAll(".cursor").forEach(b => { b.classList.remove("cursor"); if (!b.textContent.trim()) b.remove(); });
   if (!parts.querySelector(".bubble")) { const b = newBubble(parts); b.classList.remove("cursor"); b.innerHTML = md("Sorry, I couldn't finish that. Try rephrasing, or pick a larger model in Settings."); }
-  const meta = [box.dataset.rag, final?.tokens_per_s && `${final.tokens_per_s} tok/s`, final?.latency_ms && `${(final.latency_ms / 1000).toFixed(1)} s`].filter(Boolean);
+  const meta = [box.dataset.rag, box.dataset.route, final?.tokens_per_s && `${final.tokens_per_s} tok/s`, final?.latency_ms && `${(final.latency_ms / 1000).toFixed(1)} s`].filter(Boolean);
   if (meta.length) { const s = document.createElement("div"); s.className = "stats"; s.textContent = meta.join(" · "); parts.append(s); }
   if (final?.dbId) parts.append(feedbackEl(final));
   renderChats(); renderSide();
@@ -370,26 +384,6 @@ function feedbackEl(m) {
 }
 
 // ---------------- UI ----------------
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-function md(src) {
-  const blocks = [];
-  src = src.replace(/```(\w*)\n?([\s\S]*?)(```|$)/g, (_, l, code) => { blocks.push(code); return `\u0000${blocks.length - 1}\u0000`; });
-  let h = esc(src).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>")
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
-  const out = []; let list = null;
-  for (const line of h.split("\n")) {
-    const ul = line.match(/^\s*[-*•] (.*)/), ol = line.match(/^\s*\d+[.)] (.*)/), hd = line.match(/^(#{1,3}) (.*)/);
-    const kind = ul ? "ul" : ol ? "ol" : null;
-    if (list && list !== kind) { out.push(`</${list}>`); list = null; }
-    if (kind) { if (!list) { out.push(`<${kind}>`); list = kind; } out.push(`<li>${(ul || ol)[1]}</li>`); }
-    else if (hd) out.push(`<h3>${hd[2]}</h3>`);
-    else if (line.trim()) out.push(`<p>${line}</p>`);
-  }
-  if (list) out.push(`</${list}>`);
-  return out.join("\n").replace(/<p>\u0000(\d+)\u0000<\/p>|\u0000(\d+)\u0000/g, (_, a, b) => `<pre><code>${esc(blocks[a ?? b])}</code></pre>`);
-}
 const scroll = () => { const l = $("#log"); if (l.scrollHeight - l.scrollTop - l.clientHeight < 200) l.scrollTop = l.scrollHeight; };
 function newBubble(parts) { const b = document.createElement("div"); b.className = "bubble cursor"; parts.append(b); return b; }
 function addUser(text) {
@@ -405,8 +399,8 @@ function toolEl(name, args, result) {
 }
 function empty() {
   $("#log").innerHTML = `<div class="empty"><h1>Hi, I'm Sarvaikam.</h1>
-    <div>${where() === "cloud"
-      ? "A personal AI assistant. Answers come from open models on <b>Hugging Face</b> (nothing to download); your chats, notes, tasks and memory are stored only in this browser."
+    <div>${isCloud()
+      ? "A personal AI assistant and coding copilot. Bring a key from <b>any provider</b> (Claude, OpenAI, Gemini, Azure, AWS Bedrock, Hugging Face, Groq…) and Auto picks the best one for each job. Chats, notes, tasks and memory stay in this browser. Try the <a href='./code.html'>code editor</a>."
       : "A private AI assistant that runs <b>entirely in your browser</b>. The model runs on your own GPU, and your chats, notes, tasks and memory never leave this device."}</div>
     <div class="chips">${["What can you do?", "Remind me to call the bank on Friday", "I prefer short answers", "What's 18% GST on 12,450?", "Who invented the transistor?"]
       .map(t => `<button type="button">${t}</button>`).join("")}</div></div>`;
@@ -450,6 +444,21 @@ function renderSide() {
   $("#tasks").textContent = T.listTasks();
 }
 
+function refreshWhere() {
+  const ready = new Set(keys.configured());
+  $("#where").innerHTML = [`<option value="auto">✨ Auto: best key for each job${ready.size ? ` (${ready.size})` : ""}</option>`,
+    ...PROVIDERS.filter(p => ready.has(p.id)).map(p => `<option value="${p.id}">${p.label}</option>`),
+    `<option value="device">On this device (private, downloads a model)</option>`].join("");
+  if (![...$("#where").options].some(o => o.value === where())) localStorage.setItem("sv.engine", "auto");
+  $("#where").value = where();
+  $("#keysbtn").textContent = `🔑 API keys${ready.size ? ` (${ready.size} saved)` : ": add one"}`;
+  $("#devicebox").hidden = isCloud();
+  $("#privacy").textContent = isCloud()
+    ? "Messages, retrieved notes and memory are sent to the provider that answers. History stays in this browser."
+    : "The AI runs on this device. Everything stays in this browser.";
+  $("#send").disabled = !isCloud() && !HAS_GPU;
+}
+
 // ---------------- boot ----------------
 async function boot() {
   const adapter = navigator.gpu ? await navigator.gpu.requestAdapter().catch(() => null) : null;
@@ -464,23 +473,9 @@ async function boot() {
   const forced = new URLSearchParams(location.search).get("model");
   $("#model").value = [forced, saved].find(v => v && MODELS.some(m => m.id === v)) || defaultModel();
   $("#model").onchange = () => { if (!busy) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1)); };
-  $("#cloudmodel").innerHTML = CLOUD_MODELS.map(m => `<option value="${m.id}">${m.label}</option>`).join("");
-  $("#cloudmodel").value = cloudModel();
-  $("#hftoken").value = hfToken();
-  $("#tokenlink").href = HF_TOKEN_PAGE;
-  const applyWhere = () => {
-    const cloud = where() === "cloud";
-    $("#where").value = where();
-    $("#devicebox").hidden = cloud; $("#cloudbox").hidden = !cloud;
-    $("#privacy").textContent = cloud
-      ? "Messages, retrieved notes and memory are sent to Hugging Face to be answered. History stays in this browser."
-      : "The AI runs on this device. Everything stays in this browser.";
-    $("#send").disabled = !cloud && !HAS_GPU;
-  };
-  const reload = () => { applyWhere(); if (!busy && (where() === "device" ? !IS_MOBILE : hfToken())) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1)); };
-  $("#where").onchange = () => { localStorage.setItem("sv.engine", $("#where").value); reload(); };
-  $("#cloudmodel").onchange = () => { localStorage.setItem("sv.cloud-model", $("#cloudmodel").value); reload(); };
-  $("#hftoken").onchange = () => { const t = $("#hftoken").value.trim(); t ? saveToken(t) : localStorage.removeItem("sv.hf-token"); reload(); };
+  const reload = () => { refreshWhere(); if (!busy && (isCloud() ? cloudReady() : !IS_MOBILE)) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1)); };
+  $("#where").onchange = () => { localStorage.setItem("sv.engine", $("#where").value); engine = null; loadedModel = null; reload(); };
+  $("#keysbtn").onclick = () => openKeys({ changed: () => { engine = isCloud() ? null : engine; reload(); } });
   if (IS_MOBILE) $("#q").placeholder = "Message Sarvaikam";
   const auto = $("#q"); auto.oninput = () => { auto.style.height = "auto"; auto.style.height = Math.min(auto.scrollHeight, 200) + "px"; };
   auto.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); const v = auto.value; auto.value = ""; auto.oninput(); send(v); } };
@@ -519,16 +514,16 @@ async function boot() {
   } catch (e) { console.warn("SQLite unavailable:", e); store = null; dbMode = "off"; }
   $("#dbmode").textContent = dbMode.startsWith("persistent") ? "Saved in on-device SQLite." : `History: ${dbMode}`;
   empty(); renderChats(); renderSide(); renderDocs();
-  applyWhere();
-  if (where() === "cloud") {
-    if (hfToken()) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1));
-    else setStatus("Answers come from Hugging Face (no download). You'll be asked for a free token on your first message.", 1);
+  refreshWhere();
+  if (isCloud()) {
+    if (cloudReady()) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1));
+    else setStatus("Add an API key from any provider (🔑 in ⚙ Settings), or you'll be asked on your first message. Nothing to download.", 1);
     return;
   }
   if (!adapter) {
     setStatus(IS_MOBILE
       ? "This phone's browser has no WebGPU yet. On iPhone update to iOS 26+ (Safari); on Android use Chrome 121+."
-      : "This browser has no WebGPU. Use a recent Chrome, Edge, or Safari 26+, or switch to Hugging Face in ⚙ Settings.", 1);
+      : "This browser has no WebGPU. Use a recent Chrome, Edge, or Safari 26+, or add an API key in ⚙ Settings.", 1);
     $("#send").disabled = true; return;
   }
   // Start loading right away (desktop, or if already cached) so the model is ready by the

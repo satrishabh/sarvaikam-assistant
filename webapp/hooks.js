@@ -247,7 +247,7 @@ export function installGuardrails(hooks, opts = {}) {
     if (hits.length) return { action: "modify", value: redact(ctx.value, hits), reason: `redacted ${hits[0].kind} in reply` };
   });
 
-  hooks.use("post_output", "unbacked_action_claim", ctx => {
+  if (opts.actionClaims !== false) hooks.use("post_output", "unbacked_action_claim", ctx => {
     const ran = new Set((ctx.toolsRun ?? []).filter(t => t.ok).map(t => t.name));
     for (const [re, tools] of CLAIMS) {
       if (re.test(ctx.value) && !tools.some(t => ran.has(t)))

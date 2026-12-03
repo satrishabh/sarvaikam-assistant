@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3a5ccc">
+<title>Sarvaikam Code: AI pair programmer in your browser</title>
+<meta name="description" content="A free Copilot / Codex-style code editor in your browser: inline AI autocomplete, ask or change code with a reviewable diff, run JavaScript, HTML and Python. Works with Claude, OpenAI, Gemini, Azure, AWS Bedrock, Hugging Face, Groq and more using your own key.">
+<meta property="og:title" content="Sarvaikam Code: AI pair programmer in your browser">
+<meta property="og:description" content="Copilot-style autocomplete + Codex-style edits with diffs. Bring your own key for any AI provider. No install, no sign-up.">
+<style>
+  :root { --bg: #f7f7f5; --panel: #fff; --ink: #1d1d1f; --muted: #6e6e73; --line: #e5e5e2; --accent: #3a5ccc; --soft: #eef1fb; --add: #e6f4ea; --del: #fdecea; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #17181b; --panel: #1f2125; --ink: #ececf1; --muted: #9a9aa3; --line: #2e3036; --soft: #262b3d; --add: #16341f; --del: #3d1d1d; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink);
+    display: grid; grid-template-rows: auto 1fr; grid-template-columns: 190px minmax(0, 1fr) minmax(320px, 400px); grid-template-areas: "top top top" "files main ai"; }
+  header { grid-area: top; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 8px 0 4px; white-space: nowrap; }
+  header a { color: var(--accent); text-decoration: none; font-size: 13px; }
+  #fname { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button, select { font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  button.primary, #run { background: var(--accent); color: #fff; border-color: transparent; }
+  button.link { border: 0; background: none; color: var(--accent); padding: 0; }
+  #copilot.on { background: var(--soft); border-color: var(--accent); color: var(--accent); }
+  #copilot[data-state="…"]::after { content: " …"; }
+  #copilot[data-state="!"]::after { content: " !"; color: #c92a2a; }
+  #route { font-size: 12px; color: var(--muted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  aside.files { grid-area: files; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .ftools { display: flex; gap: 6px; padding: 8px; flex-wrap: wrap; }
+  .ftools label { font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); cursor: pointer; }
+  .ftools input { display: none; }
+  #files { overflow: auto; flex: 1; }
+  .file { display: flex; align-items: center; padding: 6px 10px; cursor: pointer; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+  .file span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file.on { background: var(--soft); color: var(--accent); }
+  .file button { border: 0; background: none; color: var(--muted); padding: 0 4px; visibility: hidden; }
+  .file:hover button { visibility: visible; }
+  main { grid-area: main; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; min-width: 0; }
+  #editor { min-height: 0; overflow: hidden; }
+  #editor .cm-editor { height: 100%; font-size: 13.5px; }
+  #editor .cm-scroller { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .ghost { color: var(--muted); opacity: .75; font-style: italic; white-space: pre; cursor: pointer; }
+  .outwrap { border-top: 1px solid var(--line); background: var(--panel); max-height: 38vh; display: flex; flex-direction: column; }
+  .outbar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; font-size: 12px; color: var(--muted); }
+  .outbar span { flex: 1; }
+  .outbar button { padding: 3px 9px; font-size: 12px; }
+  #frame { border: 0; width: 100%; height: 220px; background: #fff; }
+  #out { overflow: auto; font: 12.5px/1.45 ui-monospace, Menlo, monospace; padding: 0 10px 8px; min-height: 40px; }
+  .o.error { color: #e03131; } .o.warn { color: #e8590c; } .o.done { color: #2f9e44; }
+  aside.ai { grid-area: ai; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  #msgs { flex: 1; overflow: auto; padding: 12px; }
+  .m { margin-bottom: 14px; }
+  .m.me .body { background: var(--soft); padding: 8px 10px; border-radius: 10px; white-space: pre-wrap; }
+  .m .tag { font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
+  .m .body p { margin: 6px 0; } .m .body ul { padding-left: 18px; margin: 6px 0; }
+  .m .body pre { background: var(--bg); padding: 8px; border-radius: 8px; overflow: auto; font-size: 12.5px; }
+  .m .meta { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .cursor::after { content: "▍"; animation: b 1s steps(2) infinite; color: var(--accent); } @keyframes b { 50% { opacity: 0; } }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .diff { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-top: 8px; }
+  .dhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; background: var(--bg); font-size: 12.5px; flex-wrap: wrap; }
+  .dhead .add { color: #2f9e44; } .dhead .del { color: #e03131; }
+  .dhead button { padding: 4px 10px; } .dhead .apply { background: var(--accent); color: #fff; border-color: transparent; }
+  .diff pre { margin: 0; max-height: 340px; overflow: auto; font: 12px/1.45 ui-monospace, Menlo, monospace; padding: 4px 0; }
+  .diff .l { display: block; padding: 0 8px; white-space: pre; }
+  .diff .l.add { background: var(--add); } .diff .l.del { background: var(--del); } .diff .l.gap { color: var(--muted); }
+  #chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px 0; }
+  .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--soft); border-color: transparent; color: var(--accent); }
+  #selinfo { font-size: 11.5px; color: var(--muted); padding: 6px 12px 0; }
+  #f { display: flex; gap: 6px; padding: 8px 12px calc(env(safe-area-inset-bottom) + 10px); }
+  #ask { flex: 1; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); resize: none; min-height: 40px; max-height: 160px; }
+  #tabs { display: none; }
+  [hidden] { display: none !important; }
+  @media (max-width: 1000px) { body { grid-template-columns: 160px minmax(0, 1fr) 320px; } #route { display: none; } }
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; grid-template-areas: "top" "tabs" "pane"; }
+    #tabs { grid-area: tabs; display: flex; background: var(--panel); border-bottom: 1px solid var(--line); }
+    #tabs button { flex: 1; border: 0; border-radius: 0; background: none; padding: 10px 0; color: var(--muted); }
+    #tabs button.on { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
+    aside.files, main, aside.ai { grid-area: pane; display: none; border: 0; }
+    body[data-panel="files"] aside.files, body[data-panel="code"] main, body[data-panel="output"] main, body[data-panel="ai"] aside.ai { display: flex; flex-direction: column; }
+    body[data-panel="code"] main, body[data-panel="output"] main { display: grid; }
+    body[data-panel="output"] #editor { display: none; }
+    body[data-panel="output"] main { grid-template-rows: 1fr; }
+    body[data-panel="output"] .outwrap { max-height: none; }
+    body[data-panel="code"] .outwrap { display: none; }
+    header h1 { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <a href="./">← Chat</a>
+  <h1>⌨️ Sarvaikam Code</h1>
+  <span id="fname"></span>
+  <span id="route"></span>
+  <select id="engine" title="Which AI answers"></select>
+  <button id="keys">🔑</button>
+  <button id="copilot" title="Inline AI suggestions while you type">Copilot</button>
+  <button id="run" title="Run (⌘/Ctrl+Enter)">▶ Run</button>
+</header>
+<nav id="tabs"><button data-p="files">Files</button><button data-p="code">Code</button><button data-p="output">Output</button><button data-p="ai">AI</button></nav>
+<aside class="files">
+  <div class="ftools"><button id="new">＋ New</button><label>⇪ Open<input type="file" id="upload" multiple></label><button id="download" title="Download this file">⇩</button></div>
+  <div id="files"></div>
+</aside>
+<main>
+  <div id="editor"></div>
+  <div class="outwrap">
+    <div class="outbar"><span>Output</span><button id="fixerr" hidden>🛠 Fix with AI</button><button id="stop">Stop</button></div>
+    <iframe id="frame" sandbox="allow-scripts allow-modals" hidden title="Program output"></iframe>
+    <div id="out"><div class="o muted">Press ▶ Run to execute JavaScript, HTML or Python.</div></div>
+  </div>
+</main>
+<aside class="ai">
+  <div id="msgs"></div>
+  <div id="chips">
+    <button class="chip" data-a="explain">Explain</button><button class="chip" data-a="fix">Fix bugs</button><button class="chip" data-a="tests">Write tests</button>
+    <button class="chip" data-a="docs">Document</button><button class="chip" data-a="refactor">Refactor</button><button class="chip" data-a="review">Review</button>
+  </div>
+  <div id="selinfo"></div>
+  <form id="f"><textarea id="ask" rows="1" placeholder="Ask about the code, or describe a change… (⌘/Ctrl+K)"></textarea><button id="send" class="primary">Send</button></form>
+</aside>
+<script type="module" src="./code.js"></script>
+</body>
+</html>

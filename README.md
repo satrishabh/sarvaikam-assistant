@@ -1,48 +1,74 @@
 # Sarvaikam
 
-**A private personal AI assistant that runs entirely on your Mac.**
-No cloud, no subscription, no data leaving your machine. Sarvaikam runs an
-open-weights language model on Apple Silicon with [MLX](https://github.com/ml-explore/mlx),
-and a weekly job keeps it on the newest model that fits your Mac's memory.
+**Your AI assistant and coding copilot, in the browser. Bring a key from any provider, or run fully on-device.**
 
-- 🧠 **Remembers you**: preferences and facts you share carry over to every chat
-- ✅ **To-dos & reminders**, 📝 **notes**, 🧮 **exact maths**
-- 📂 **Reads your files** (read-only, only folders you allow; refuses credential-like files)
-- 🌐 **Web search** via Wikipedia, or the full web with a free Brave Search API key
-- ⚡ **Fast**: ~28 tokens/s on an M5 Pro; follow-up replies start in ~0.3 s thanks to KV-cache reuse
-- 🔄 **Self-updating**: finds, downloads, verifies and switches to newer models automatically
+**💬 Assistant:** https://satrishabh.github.io/sarvaikam-assistant/ ·
+**⌨️ Code editor:** https://satrishabh.github.io/sarvaikam-assistant/code.html
 
-## Try it in your browser: no install
-**https://satrishabh.github.io/sarvaikam-assistant/**
+No install, no sign-up, no server of ours: the page talks straight to the AI provider you choose, and
+your chats, notes, tasks, memory and code stay in your browser.
 
-The web version runs a Qwen3.5 model **inside your browser on your own GPU** (WebGPU, via
-[WebLLM](https://github.com/mlc-ai/web-llm)). Nothing is sent to a server: chats, notes, tasks and memory
-live in your browser's storage. The model downloads once (0.8B to 9B, chosen for your device) and is cached.
-Works on **laptops and phones**: Chrome/Edge (desktop and Android 12+) and Safari on iOS/macOS 26+.
-Phones get Qwen3 1.7B, laptops Qwen3.5 4B, and GPUs without 16-bit support automatically get 32-bit builds.
-For small models the agent harness keeps them on track: it confirms actions itself, trims history to
-recent visible turns, and only allows destructive actions (complete task, forget) when you ask for them.
-Web search uses Wikipedia, and there's no file access, because browsers sandbox that.
+## ⌨️ Sarvaikam Code: a Copilot / Codex-style editor
+- **Inline autocomplete:** pause while typing and a grey suggestion appears. **Tab** accepts it (or tap it on a phone), **Esc** dismisses it.
+- **Ask or change code:** select code (or not), then ask a question or describe a change. Changes come back as a **diff you review**, and nothing is applied until you press **Apply**. Ctrl/⌘+Z undoes it.
+- **One-click actions:** Explain, Fix bugs, Write tests, Document, Refactor, Review.
+- **Run it here:** JavaScript and HTML run in a sandboxed frame, and Python runs via Pyodide (WebAssembly). If a run fails, **🛠 Fix with AI** sends the error back as a change request.
+- **Code highlighting** for JS/TS, Python, HTML, CSS, JSON, Markdown, SQL, Java, C/C++, Rust, Go and PHP.
+- **Guardrails:** API keys, passwords and other secrets in your code are **redacted before anything is sent**. Harmful requests are blocked, and every exchange is saved to the on-device SQLite history.
 
-**What's inside the web app**
-- **Guardrails as hooks.** Every message passes through four hook stages, and every decision is logged:
-  - `pre_input`: input limits, role-spoofing tokens, clearly harmful requests (blocked), self-harm (support resources instead of a refusal), system-prompt extraction, prompt injection, and secret/PII detection. The database only ever stores redacted text, and passwords are never saved.
-  - `pre_tool`: tool allowlist, a cap on calls per turn, destructive actions only when you ask for them, and no secrets in memory or notes.
-  - `post_tool`: control-token stripping, plus fencing of external (Wikipedia) content against indirect injection.
-  - `post_output`: artifact cleanup, stray-script removal, system-prompt leak replacement, secret redaction, and corrections when the model claims an action it never ran.
-- **SQLite history.** A real SQLite database (WASM + OPFS) on your device holds conversations, messages, feedback, guardrail events and documents. The **History & insights** page has search, transcripts, the guardrail log, hook stats and `.sqlite` export.
-- **RAG.** Upload .txt/.md documents. Notes are indexed too, and so are past conversations. Retrieval uses SQLite FTS5 (BM25), so no extra model is downloaded.
-- **Learns from feedback.** Answers you rate 👍 are reused as style examples for similar questions; 👎 answers are never retrieved.
-- **Fast.** Qwen3 1.7B (2 GB) is the default, at ~70–85 tok/s on an M-series Mac. The model starts loading when the page opens. Guardrail answers are instant, and confirmations for actions skip a model pass.
-- **Phones.** Nothing is downloaded until you tap "Download model".
+## 🔑 Any provider, with automatic routing
+Paste a key and Sarvaikam works out which provider it belongs to. **Auto** then picks the best key you have for
+each job (chat, code, autocomplete). If a key is rejected, out of credit or rate-limited, Auto moves to the next
+provider and skips that one for a while.
+
+| Provider | Key looks like | Free tier | Notes |
+|---|---|---|---|
+| Anthropic (Claude) | `sk-ant-…` | | Claude Opus 5.5 by default, via the official SDK |
+| OpenAI | `sk-proj-…` | | picks the newest GPT model your key can use |
+| Google Gemini | `AIza…` | ✓ | |
+| Azure OpenAI / AI Foundry | 32/84-char key | | needs your endpoint and deployment name |
+| AWS Bedrock | `ABSK…` | | Bedrock API key and a region; Nova, gpt-oss, Llama, DeepSeek… |
+| OpenRouter | `sk-or-…` | some models | 300+ models through one key |
+| Groq | `gsk_…` | ✓ | fastest: used first for autocomplete |
+| Mistral | 32-char key | ✓ | Codestral for code |
+| DeepSeek | `sk-…` | | very cheap |
+| Together AI | `tgp_…` | | |
+| Hugging Face | `hf_…` | ✓ monthly credits | open models such as Qwen3.8 and Qwen3-Coder |
+| Custom | optional | | any OpenAI-compatible server: Ollama, LM Studio, vLLM, LiteLLM |
+
+You can order providers yourself (↑↓ in 🔑 API keys) and set a chat, code and autocomplete model for each one.
+**Keys stay in your browser's localStorage and go only to that provider.** Use keys with spending limits, and
+don't add keys on a shared computer.
+
+### Getting a free key in a minute (Hugging Face)
+1. Open https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained and sign in (or sign up).
+2. Give it a name such as `sarvaikam`, leave **“Make calls to Inference Providers”** ticked, and click **Create token**.
+3. Copy the token (`hf_…`) and paste it into Sarvaikam (🔑 API keys, or the box that appears on your first message).
+
+## 💬 The assistant
+- 🧠 **Memory**, ✅ **tasks and reminders**, 📝 **notes**, 🧮 **exact maths** and 🌐 **Wikipedia search**, all as tools the model calls.
+- 📚 **RAG:** upload .txt/.md documents. Notes and past chats are indexed too (SQLite FTS5/BM25).
+- 👍/👎 **Learns from feedback:** liked answers are reused as style examples, and disliked answers are never retrieved.
+- 🗂 **History & insights:** search, transcripts, the guardrail log, hook stats and `.sqlite` export.
+- 📱 **Works on phones:** with a key nothing is downloaded, and on-device mode asks before downloading anything.
+- 🔒 **On-device mode:** pick *On this device* to run Qwen3 or Qwen3.5 on your own GPU (WebGPU via [WebLLM](https://github.com/mlc-ai/web-llm)), so nothing leaves the browser.
+
+**Guardrails as hooks.** Every message passes through four hook stages, and every decision is logged:
+- `pre_input`: input limits, role-spoofing tokens, clearly harmful requests (blocked), self-harm (support resources instead of a refusal), system-prompt extraction, prompt injection, and secret/PII detection. Only redacted text is stored, and passwords are never saved.
+- `pre_tool`: tool allowlist, a cap on calls per turn, destructive actions only when you ask for them, and no secrets in memory or notes.
+- `post_tool`: control-token stripping, plus fencing of external content against indirect injection.
+- `post_output`: artifact cleanup, system-prompt leak replacement, secret redaction, and corrections when the model claims an action it never ran.
 
 It's hosted on GitHub Pages and deployed GitOps-style: every push to `main` that touches `webapp/`
 runs the tests and redeploys (`.github/workflows/pages.yml`).
 
+## 🖥 Mac app (fully local, self-updating)
+The repo also has a native Mac app that runs an open-weights model with [MLX](https://github.com/ml-explore/mlx) and switches to the newest model that fits your Mac every week.
+
 | | Web (GitHub Pages) | Mac app (this repo) |
 |---|---|---|
 | Install | none | one command |
-| Model | Qwen3.5 0.8B to 9B | best that fits RAM (e.g. Gemma 4 12B) |
+| Model | any provider with your key, or Qwen3.5 0.8B to 9B on-device | best that fits RAM (e.g. Gemma 4 12B) |
 | Speed (M5 Pro) | ~30 tok/s (4B) | ~28 tok/s (12B) |
 | Files on your Mac | no | read-only |
 | Auto-updating model | no | weekly |
