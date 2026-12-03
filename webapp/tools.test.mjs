@@ -51,3 +51,10 @@ test("tolerates bare-string arguments from small models", async () => {
   assert.equal(await T.run("calculate", '{"expression": "2+2"}'), "4");
   assert.match(await T.run("add_task", {}), /missing argument\(s\) text/);
 });
+
+test("parses several calls even when a closing tag is missing", () => {
+  const t = '<tool_call>\n{"name": "remember", "arguments": {"fact": "likes {braces} and \\"quotes\\""}}\n<tool_call>\n{"name": "add_task", "arguments": {"text": "Renew"}}\n</tool_call>';
+  assert.deepEqual(parseToolCalls(t).map(c => c.name), ["remember", "add_task"]);
+  assert.equal(parseToolCalls(t)[0].arguments.fact, 'likes {braces} and "quotes"');
+  assert.equal(stripToolCalls("Okay.<tool_call>{...}"), "Okay.");
+});

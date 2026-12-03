@@ -134,16 +134,29 @@ export function calc(src) {
 
 // ---- Qwen-style tool-call parsing: <tool_call>{"name":..., "arguments":{...}}</tool_call> ----
 export function parseToolCalls(text) {
+  // Split on every opening tag: models sometimes omit a closing </tool_call>.
   const calls = [];
-  for (const m of text.matchAll(/<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g)) {
-    try {
-      const j = JSON.parse(m[1]);
-      if (j?.name) calls.push({ name: j.name, arguments: j.arguments ?? j.parameters ?? {} });
-    } catch { /* incomplete or malformed: ignore */ }
+  for (const seg of text.split("<tool_call>").slice(1)) {
+    const obj = firstJsonObject(seg.split("</tool_call>")[0]);
+    if (obj?.name) calls.push({ name: obj.name, arguments: obj.arguments ?? obj.parameters ?? {} });
   }
   return calls;
 }
 
+function firstJsonObject(s) {
+  const start = s.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) { try { return JSON.parse(s.slice(start, i + 1)); } catch { return null; } }
+  }
+  return null;
+}
+
 export function stripToolCalls(text) {
-  return text.replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/g, "").replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
+  return text.replace(/<tool_call>[\s\S]*$/g, "").replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
 }
