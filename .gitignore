@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[oc]
+.venv
+.pytest_cache/
+
+# Local, per-user state: never commit
+# model weights (GBs)
+models/
+# chats, notes, tasks, memory
+data/
+# which model is active
+state/
+logs/
+config.local.toml
+.env
+.DS_Store

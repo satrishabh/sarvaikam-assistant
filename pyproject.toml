@@ -1,0 +1,25 @@
+[project]
+name = "sarvaikam"
+version = "0.1.0"
+description = "Sarvaikam: a private personal AI assistant that runs fully on your Mac (Apple Silicon + MLX), and keeps itself on the newest local model."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.165.0",
+    "huggingface-hub>=2.5.0",
+    "mlx-lm>=0.32.2",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

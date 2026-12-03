@@ -1,0 +1,17 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-15   # Apple Silicon runner, same platform users run on
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - run: uv run python -m compileall -q pa
+      - run: uv run pytest -q
+      - name: Installer syntax
+        run: zsh -n install.sh && zsh -n scripts/install_schedule.sh

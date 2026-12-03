@@ -1,0 +1,56 @@
+# Sarvaikam configuration
+
+[model]
+# Hugging Face org that publishes Apple-Silicon (MLX) conversions.
+author = "mlx-community"
+# Largest model download allowed, in GB. "auto" = 55% of this Mac's RAM
+# (24 GB Mac -> ~13 GB, 16 GB -> ~9 GB, 64 GB -> ~35 GB), leaving room for
+# macOS, the KV cache and other apps.
+max_size_gb = "auto"
+# Repo-name patterns that are eligible (instruction-tuned, 4-bit, general chat).
+include = [
+  '^gemma-\d+-\d+B-it-qat-OptiQ-4bit$',
+  '^gemma-\d+-\d+[Bb]-it-(qat-)?4bit$',
+  '^Qwen\d+(\.\d+)?-\d+B-(Instruct-)?(OptiQ-)?4bit$',
+  '^Inkling-\d+-Mini-4bit$',
+]
+# Never pick these (fine-tunes, safety-stripped, speech/vision-only, speculative heads).
+exclude = '(?i)uncensored|abliterat|obliterat|coder|mtp|embedding|tts|whisper|-vl-|decision|mobile|reap'
+# Ignore fresh uploads nobody has used yet (often broken).
+min_downloads = 500
+# Only models released within this many days of the newest candidate compete;
+# among those, the biggest that fits wins (bigger = smarter at equal age).
+recency_window_days = 240
+# Set to a repo id (e.g. "mlx-community/gemma-4-12B-it-qat-OptiQ-4bit") to freeze the model.
+pin = ""
+# How many previously used models to keep on disk as a fallback.
+keep_previous = 1
+
+[server]
+host = "127.0.0.1"
+port = 8765
+
+[generation]
+max_tokens = 2048
+temperature = 0.7
+top_p = 0.95
+# Let the model "think" before answering (smarter, slower).
+thinking = false
+# Max tool-call rounds per user message (prevents loops).
+max_tool_rounds = 6
+# Older messages are dropped once a chat exceeds this many tokens
+# (bounds memory use and keeps replies fast).
+context_tokens = 12000
+
+[tools]
+# Web search / page fetch (your query leaves the Mac for Wikipedia/Brave or the site).
+web = true
+# Optional: free key from https://brave.com/search/api/ for full web search
+# (or export BRAVE_API_KEY). Without it, search falls back to Wikipedia.
+brave_api_key = ""
+# Folders the assistant may LIST and READ (never write).
+file_roots = ["~/Documents", "~/Desktop", "~/Downloads"]
+
+[assistant]
+name = "Sarvaikam"
+
