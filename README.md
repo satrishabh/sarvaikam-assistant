@@ -12,12 +12,32 @@ and a weekly job keeps it on the newest model that fits your Mac's memory.
 - ⚡ **Fast**: ~28 tokens/s on an M5 Pro; follow-up replies start in ~0.3 s thanks to KV-cache reuse
 - 🔄 **Self-updating**: finds, downloads, verifies and switches to newer models automatically
 
-## Requirements
+## Try it in your browser: no install
+**https://satrishabh.github.io/sarvaikam-assistant/**
+
+The web version runs a Qwen3.5 model **inside your browser on your own GPU** (WebGPU, via
+[WebLLM](https://github.com/mlc-ai/web-llm)). Nothing is sent to a server: chats, notes, tasks and memory
+live in your browser's storage. The model downloads once (0.8B to 9B, chosen for your device) and is cached.
+It needs a recent Chrome, Edge or Safari 26+ on a laptop or desktop.
+Web search uses Wikipedia, and there's no file access, because browsers sandbox that.
+
+It's hosted on GitHub Pages and deployed GitOps-style: every push to `main` that touches `webapp/`
+runs the tests and redeploys (`.github/workflows/pages.yml`).
+
+| | Web (GitHub Pages) | Mac app (this repo) |
+|---|---|---|
+| Install | none | one command |
+| Model | Qwen3.5 0.8B to 9B | best that fits RAM (e.g. Gemma 4 12B) |
+| Speed (M5 Pro) | ~30 tok/s (4B) | ~28 tok/s (12B) |
+| Files on your Mac | no | read-only |
+| Auto-updating model | no | weekly |
+
+## Requirements (Mac app)
 - Mac with Apple Silicon (M1 or newer), macOS 14+
 - 16 GB RAM or more recommended (works with 8 GB using a smaller model)
 - ~15 GB free disk
 
-## Install (one command)
+## Install the Mac app (one command)
 ```bash
 git clone https://github.com/satrishabh/sarvaikam-assistant ~/sarvaikam && ~/sarvaikam/install.sh
 ```
@@ -77,11 +97,13 @@ pa/server.py    FastAPI + Server-Sent Events streaming
 pa/updater.py   model discovery, verification, activation
 pa/fastdl.py    parallel resumable downloader
 web/index.html  chat UI (no external dependencies)
+webapp/         browser-only version (WebLLM + WebGPU), deployed to GitHub Pages
 ```
 
 ## Development
 ```bash
-uv sync && uv run pytest
+uv sync && uv run pytest      # Mac app
+node --test webapp/          # web app
 ```
 Releases: push a tag like `v0.1.0`, and GitHub Actions tests and publishes the release.
 
