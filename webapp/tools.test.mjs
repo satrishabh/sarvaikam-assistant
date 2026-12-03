@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeTools, calc, parseToolCalls, stripToolCalls } from "./tools.js";
+import { makeTools, calc, parseToolCalls, stripToolCalls, confirmAction, ACTION_TOOLS } from "./tools.js";
 
 const memStore = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
 
@@ -57,4 +57,22 @@ test("parses several calls even when a closing tag is missing", () => {
   assert.deepEqual(parseToolCalls(t).map(c => c.name), ["remember", "add_task"]);
   assert.equal(parseToolCalls(t)[0].arguments.fact, 'likes {braces} and "quotes"');
   assert.equal(stripToolCalls("Okay.<tool_call>{...}"), "Okay.");
+});
+
+test("deterministic confirmations for action tools", async () => {
+  const T = makeTools(memStore());
+  assert.equal(await T.run("list_memories", {}), "Nothing remembered yet.");
+  await T.run("remember", { fact: "vegetarian" });
+  assert.equal(await T.run("list_memories", {}), "1. vegetarian");
+  assert.ok(ACTION_TOOLS.has("add_task") && !ACTION_TOOLS.has("calculate"));
+  assert.equal(confirmAction("add_task", { text: "Pay rent", due: "5th" }, "Task #1 added."), "Added to your tasks: **Pay rent** (due 5th).");
+  assert.equal(confirmAction("complete_task", { id: 9 }, "No task #9."), "No task #9.");
+  assert.equal(confirmAction("forget", {}, "Skipped: the user did not ask to forget. Do not do this unless asked."), "I didn't forget because you didn't ask me to.");
+});
+
+test("bare JSON tool calls (tags forgotten)", () => {
+  const t = '<think>\n\n</think>\n\n{"name": "list_memories", "arguments": {}}';
+  assert.deepEqual(parseToolCalls(t), [{ name: "list_memories", arguments: {} }]);
+  assert.equal(stripToolCalls(t), "");
+  assert.deepEqual(parseToolCalls('Use {"name": "x"} like this'), []);
 });

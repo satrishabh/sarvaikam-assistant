@@ -11,6 +11,7 @@ export function makeTools(store, fetchFn = globalThis.fetch?.bind(globalThis)) {
   const impl = {
     get_datetime: () => new Date().toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" }),
 
+    list_memories: () => { const m = memories(); return m.length ? m.map((x, i) => `${i + 1}. ${x}`).join("\n") : "Nothing remembered yet."; },
     remember: ({ fact }) => {
       const m = memories();
       if (!m.includes(fact)) { m.push(fact); save("sv.memory", m); }
@@ -73,6 +74,7 @@ export function makeTools(store, fetchFn = globalThis.fetch?.bind(globalThis)) {
     ({ type: "function", function: { name, description, parameters: { type: "object", properties, required } } });
   const schemas = [
     fn("get_datetime", "Current local date and time."),
+    fn("list_memories", "List everything remembered about the user (use for 'what do you know/remember about me')."),
     fn("remember", "Save a lasting fact or preference about the user to long-term memory.", { fact: S }, ["fact"]),
     fn("forget", "Delete a long-term memory by its number.", { number: I }, ["number"]),
     fn("add_task", "Add a to-do / reminder. `due` is free text like 'Friday' or '2026-12-05'.", { text: S, due: S }, ["text"]),
@@ -106,6 +108,19 @@ export function makeTools(store, fetchFn = globalThis.fetch?.bind(globalThis)) {
   return { schemas, run, memories, tasks, notes, listTasks: () => impl.list_tasks({}) };
 }
 
+// Tools that change state: a small model's confirmation can be written from the result itself.
+export const ACTION_TOOLS = new Set(["remember", "forget", "add_task", "complete_task", "save_note"]);
+
+export function confirmAction(name, args, result) {
+  if (/^(Error|Skipped|No )/.test(result)) return result.replace(/^Skipped: the user did not ask to ([^.]+)\..*/, "I didn't $1 because you didn't ask me to.");
+  switch (name) {
+    case "remember": return `Got it, I'll remember: *${args.fact}*.`;
+    case "add_task": return `Added to your tasks: **${args.text}**${args.due ? ` (due ${args.due})` : ""}.`;
+    case "save_note": return `Saved your note **${args.title}**.`;
+    default: return result;
+  }
+}
+
 // ---- safe calculator: recursive-descent parser, no eval ----
 export function calc(src) {
   const toks = String(src).match(/\d+\.?\d*(?:e[+-]?\d+)?|\*\*|[A-Za-z_]+|[-+*/%^(),]/g) ?? [];
@@ -136,12 +151,19 @@ export function calc(src) {
 export function parseToolCalls(text) {
   // Split on every opening tag: models sometimes omit a closing </tool_call>.
   const calls = [];
+  const bare = stripThink(text);
+  if (!text.includes("<tool_call>") && /^\{\s*"name"\s*:/.test(bare)) {  // tags forgotten: bare JSON call
+    const obj = firstJsonObject(bare);
+    if (obj?.name) return [{ name: obj.name, arguments: obj.arguments ?? obj.parameters ?? {} }];
+  }
   for (const seg of text.split("<tool_call>").slice(1)) {
     const obj = firstJsonObject(seg.split("</tool_call>")[0]);
     if (obj?.name) calls.push({ name: obj.name, arguments: obj.arguments ?? obj.parameters ?? {} });
   }
   return calls;
 }
+
+const stripThink = t => t.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
 
 function firstJsonObject(s) {
   const start = s.indexOf("{");
@@ -158,5 +180,6 @@ function firstJsonObject(s) {
 }
 
 export function stripToolCalls(text) {
+  if (/^\{\s*"name"\s*:/.test(stripThink(text))) return "";
   return text.replace(/<tool_call>[\s\S]*$/g, "").replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
 }

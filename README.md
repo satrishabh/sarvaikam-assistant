@@ -18,7 +18,10 @@ and a weekly job keeps it on the newest model that fits your Mac's memory.
 The web version runs a Qwen3.5 model **inside your browser on your own GPU** (WebGPU, via
 [WebLLM](https://github.com/mlc-ai/web-llm)). Nothing is sent to a server: chats, notes, tasks and memory
 live in your browser's storage. The model downloads once (0.8B to 9B, chosen for your device) and is cached.
-It needs a recent Chrome, Edge or Safari 26+ on a laptop or desktop.
+Works on **laptops and phones**: Chrome/Edge (desktop and Android 12+) and Safari on iOS/macOS 26+.
+Phones get Qwen3 1.7B, laptops Qwen3.5 4B, and GPUs without 16-bit support automatically get 32-bit builds.
+For small models the agent harness keeps them on track: it confirms actions itself, trims history to
+recent visible turns, and only allows destructive actions (complete task, forget) when you ask for them.
 Web search uses Wikipedia, and there's no file access, because browsers sandbox that.
 
 It's hosted on GitHub Pages and deployed GitOps-style: every push to `main` that touches `webapp/`

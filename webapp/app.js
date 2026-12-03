@@ -1,13 +1,33 @@
 import { CreateWebWorkerMLCEngine, hasModelInCache, prebuiltAppConfig } from "https://esm.run/@mlc-ai/web-llm@0.2.89";
-import { makeTools, parseToolCalls, stripToolCalls } from "./tools.js";
+import { makeTools, parseToolCalls, stripToolCalls, confirmAction, ACTION_TOOLS } from "./tools.js";
 
-const MODELS = [
-  { id: "Qwen3.5-0.8B-q4f16_1-MLC", label: "Tiny: Qwen3.5 0.8B (1.6 GB, phones)" },
-  { id: "Qwen3.5-2B-q4f16_1-MLC", label: "Small: Qwen3.5 2B (2.2 GB)" },
-  { id: "Qwen3.5-4B-q4f16_1-MLC", label: "Balanced: Qwen3.5 4B (3.8 GB, recommended)" },
-  { id: "Qwen3.5-9B-q4f16_1-MLC", label: "Smart: Qwen3.5 9B (6.3 GB, 16 GB+ RAM)" },
-].filter(m => prebuiltAppConfig.model_list.some(x => x.model_id === m.id));
-const MAX_ROUNDS = 5, HISTORY_CHARS = 9000;
+// Families shown in the picker; the q4f16 / q4f32 build is chosen per device.
+const FAMILIES = [
+  { base: "Qwen3.5-0.8B", label: "Tiny: Qwen3.5 0.8B (older phones, basic)" },
+  { base: "Qwen3-1.7B", label: "Small: Qwen3 1.7B (phones, recommended)" },
+  { base: "Qwen3.5-2B", label: "Small: Qwen3.5 2B" },
+  { base: "Qwen3.5-4B", label: "Balanced: Qwen3.5 4B (laptops)" },
+  { base: "Qwen3.5-9B", label: "Smart: Qwen3.5 9B (16 GB+ RAM)" },
+];
+const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let MODELS = [], GPU = { f16: true, low: false };
+
+function buildCatalogue() {
+  const list = prebuiltAppConfig.model_list;
+  const params = new URLSearchParams(location.search);
+  const f16 = GPU.f16 && params.get("f32") !== "1";
+  MODELS = [];
+  for (const f of FAMILIES) {
+    const m = list.find(x => x.model_id === `${f.base}-${f16 ? "q4f16_1" : "q4f32_1"}-MLC`);
+    if (!m) continue;
+    if (GPU.low && !m.low_resource_required) continue;  // won't fit this GPU's buffer limits
+    const gb = (m.vram_required_MB / 1024).toFixed(1);
+    MODELS.push({ id: m.model_id, label: `${f.label} · ${gb} GB` });
+  }
+}
+const MAX_ROUNDS = 5;
+const HISTORY_CHARS = () => (IS_MOBILE || GPU.low ? 3000 : 9000);
 
 const $ = s => document.querySelector(s);
 const T = makeTools(localStorage);
@@ -17,13 +37,20 @@ let chat = null;
 const saveChats = () => localStorage.setItem("sv.chats", JSON.stringify(chats.slice(0, 50)));
 
 function defaultModel() {
-  const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
   const mem = navigator.deviceMemory || 8;
-  const pick = mobile ? "Qwen3.5-0.8B" : mem >= 8 ? "Qwen3.5-4B" : "Qwen3.5-2B";
+  // Phones: Qwen3 1.7B is the smallest model that uses tools reliably; 0.8B only on <=4 GB devices.
+  const pick = IS_MOBILE || GPU.low ? (mem <= 4 ? "Qwen3.5-0.8B" : "Qwen3-1.7B") : mem >= 8 ? "Qwen3.5-4B" : "Qwen3.5-2B";
   return (MODELS.find(m => m.id.startsWith(pick)) || MODELS[0]).id;
 }
 
-function systemPrompt() {
+function errText(e) {
+  const t = typeof e === "string" ? e : e?.message || e?.error?.message || (e && JSON.stringify(e)) || "unknown error";
+  if (/memory|OOM|allocate|device was lost|DeviceLost|exceeds limit|buffer/i.test(t))
+    return `${t}\n\nThis model is too big for this device. Pick a smaller one (⚙ Settings → Model) and try again.`;
+  return t;
+}
+
+function systemPrompt(withTools = true) {
   const mem = T.memories();
   return `You are Sarvaikam, a private personal assistant running entirely inside the user's web browser.
 Today is ${new Date().toDateString()}.
@@ -38,7 +65,10 @@ Guidelines:
 - When asked about the user's plans or saved info, check both search_notes and list_tasks.
 - Use web_search / read_wikipedia for facts you are unsure about and cite the link.
 - Never invent tool results.
+${withTools ? TOOL_SECTION() : "\nThe tools have already run; their results are above. Now reply directly to the user in one or two friendly sentences, saying what was done or answering the question. Do not explain your reasoning and do not call any tools."}`;
+}
 
+const TOOL_SECTION = () => `
 # Tools
 
 You may call one or more functions to assist with the user query.
@@ -51,8 +81,26 @@ ${T.schemas.map(s => JSON.stringify(s)).join("\n")}
 For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
 <tool_call>
 {"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+
+You CAN save reminders, tasks, notes and memories: always do it with a tool call, never just describe it.
+Example. User: remind me to call mom tomorrow
+Assistant:
+<tool_call>
+{"name": "add_task", "arguments": {"text": "Call mom", "due": "tomorrow"}}
+</tool_call>
+
+Example. User: my name is Asha and I work as a nurse
+Assistant:
+<tool_call>
+{"name": "remember", "arguments": {"fact": "Name is Asha; works as a nurse"}}
 </tool_call>`;
-}
+
+// Small models (<= 2B) chain unrelated tool calls; after one round they just answer.
+const isSmall = id => /-(0\.\d+|1\.\d+|2)B-/.test(id);
+// Destructive tools run only when the user actually asked for that change.
+const NEEDS_INTENT = { complete_task: /\b(done|did|finish|complete|completed|tick|mark|check off|paid|cancel)/i,
+                       forget: /\b(forget|delete|remove|erase|clear|wrong|incorrect)/i };
 
 // ---------------- model ----------------
 // Serialize loads: page boot, the model picker and send() may all ask at once.
@@ -71,7 +119,7 @@ async function loadSelected() {
   const onProgress = r => setStatus((cached ? "Loading from cache: " : "Downloading model (once): ") + r.text.replace(/\[.*?\]\s*/, ""), r.progress);
   if (!engine) {
     engine = await CreateWebWorkerMLCEngine(new Worker(new URL("./worker.js", import.meta.url), { type: "module" }), id,
-      { initProgressCallback: onProgress });
+      { initProgressCallback: onProgress }, { context_window_size: IS_MOBILE || GPU.low ? 2048 : 4096 });
   } else {
     engine.setInitProgressCallback(onProgress);
     await engine.reload(id);
@@ -93,7 +141,7 @@ function windowed(messages) {
   const out = []; let n = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     n += messages[i].content.length;
-    if (n > HISTORY_CHARS && out.length) break;
+    if (n > HISTORY_CHARS() && out.length) break;
     out.unshift(messages[i]);
   }
   while (out.length && out[0].role !== "user") out.shift();
@@ -104,16 +152,26 @@ async function send(text) {
   if (busy || !text.trim()) return;
   busy = true; $("#send").disabled = true;
   if (!chat) { chat = { id: Date.now().toString(36), title: text.slice(0, 50), messages: [] }; chats.unshift(chat); }
+  const turnStart = chat.messages.length;
   chat.messages.push({ role: "user", content: text, show: true });
   addUser(text);
   const box = addAssistant(), parts = box.querySelector(".parts");
   let bubble = newBubble(parts);
   try {
     const eng = await ensureEngine();
-    let lastSig = "";
+    let lastSig = "", answerMode = false, lastResults = [];
+    const small = isSmall(loadedModel);
     for (let round = 0; round <= MAX_ROUNDS; round++) {
-      const msgs = [{ role: "system", content: systemPrompt() },
-        ...windowed(chat.messages).map(({ role, content }) => ({ role, content }))];
+      if (round === MAX_ROUNDS) answerMode = true;
+      // Small models drift when the history is full of tool internals: give them only the
+      // last two visible exchanges (memory and tasks are already in the system prompt).
+      const history = small
+        ? [...chat.messages.slice(0, turnStart).filter(m => m.show).slice(-4)
+             .map(m => ({ ...m, content: m.call ?? (m.role === "assistant" ? stripToolCalls(m.content) : m.content) })),
+           ...chat.messages.slice(turnStart)]
+        : windowed(chat.messages);
+      const msgs = [{ role: "system", content: systemPrompt(!answerMode) },
+        ...history.map(({ role, content }) => ({ role, content }))];
       let raw = "", t0 = performance.now(), tokens = 0;
       const stream = await eng.chat.completions.create({
         messages: msgs, stream: true, temperature: 0.7, top_p: 0.9, max_tokens: 1024,
@@ -126,29 +184,50 @@ async function send(text) {
         if (chunk.usage) box.dataset.stats = `${chunk.usage.extra?.decode_tokens_per_s?.toFixed(1) ?? (tokens / ((performance.now() - t0) / 1000)).toFixed(1)} tok/s`;
       }
       raw = raw.split("<|im_start|>")[0];
-      const calls = parseToolCalls(raw);
+      const calls = answerMode ? [] : parseToolCalls(raw);
+      if (answerMode && !stripToolCalls(raw) && lastResults.length) {  // model said nothing: show the results
+        raw = lastResults.join("\n\n");
+        bubble.innerHTML = md(raw);
+      }
       chat.messages.push({ role: "assistant", content: raw, show: !!stripToolCalls(raw) });
       if (!stripToolCalls(raw)) bubble.remove();
       if (!calls.length) break;
       const sig = JSON.stringify(calls);
-      if (sig === lastSig) { bubble = newBubble(parts); bubble.innerHTML = md("Sorry, I couldn't get that tool to work. Could you rephrase?"); break; }
+      if (sig === lastSig) { chat.messages.pop(); answerMode = true; bubble = newBubble(parts); continue; }  // repeating itself: just answer
       lastSig = sig;
-      const responses = [];
+      const responses = [], confirmations = [];
+      lastResults = [];
       for (const c of calls) {
         const el = toolEl(c.name, c.arguments); parts.append(el);
-        const result = await T.run(c.name, c.arguments);
+        const gate = NEEDS_INTENT[c.name];
+        const result = gate && !gate.test(text)
+          ? `Skipped: the user did not ask to ${c.name.replace("_", " ")}. Do not do this unless asked.`
+          : await T.run(c.name, c.arguments);
         el.querySelector("pre").textContent = result;
         responses.push(`<tool_response>\n${result}\n</tool_response>`);
+        lastResults.push(result);
+        confirmations.push(ACTION_TOOLS.has(c.name) || result.startsWith("Skipped") ? confirmAction(c.name, c.arguments, result) : null);
       }
       chat.messages.push({ role: "user", content: responses.join("\n"), show: false, tool: true });
+      if (small) answerMode = true;
       bubble = newBubble(parts);
+      if (small && confirmations.every(Boolean)) {  // only actions: confirm them ourselves, skip a model pass
+        const reply = confirmations.join("\n\n");
+        bubble.innerHTML = md(reply);
+        // Remember the call that produced it: small models are shown the call, not this text,
+        // so they learn "request -> tool call" instead of parroting a confirmation.
+        chat.messages.push({ role: "assistant", content: reply, show: true, call: raw });
+        break;
+      }
     }
   } catch (e) {
-    bubble.innerHTML = md(`**Error:** ${e.message}`);
     console.error(e);
+    if (!parts.contains(bubble)) bubble = newBubble(parts);
+    bubble.innerHTML = md(`**Error:** ${errText(e)}`);
+    if (/lost|memory|OOM/i.test(String(e?.message ?? e))) { engine = null; loadedModel = null; }  // recreate next time
   }
   parts.querySelectorAll(".cursor").forEach(b => { b.classList.remove("cursor"); if (!b.textContent.trim()) b.remove(); });
-  if (!parts.querySelector(".bubble")) { const b = newBubble(parts); b.classList.remove("cursor"); b.innerHTML = md("Sorry, I couldn't finish that. Try rephrasing, or pick a larger model on the right."); }
+  if (!parts.querySelector(".bubble")) { const b = newBubble(parts); b.classList.remove("cursor"); b.innerHTML = md("Sorry, I couldn't finish that. Try rephrasing, or pick a larger model in Settings."); }
   if (box.dataset.stats) { const s = document.createElement("div"); s.className = "stats"; s.textContent = box.dataset.stats; parts.append(s); }
   saveChats(); renderChats(); renderSide();
   busy = false; $("#send").disabled = false; $("#q").focus();
@@ -223,20 +302,36 @@ function renderSide() {
 
 // ---------------- boot ----------------
 async function boot() {
+  const adapter = navigator.gpu ? await navigator.gpu.requestAdapter().catch(() => null) : null;
+  if (adapter) {
+    GPU.f16 = adapter.features.has("shader-f16");
+    GPU.low = adapter.limits.maxStorageBufferBindingSize < 1024 * 1024 * 1024;
+  }
+  buildCatalogue();
   $("#model").innerHTML = MODELS.map(m => `<option value="${m.id}">${m.label}</option>`).join("");
-  $("#model").value = localStorage.getItem("sv.model") || defaultModel();
-  $("#model").onchange = () => { if (!busy) ensureEngine().catch(e => setStatus("Error: " + e.message, 1)); };
+  const saved = localStorage.getItem("sv.model");
+  const forced = new URLSearchParams(location.search).get("model");
+  $("#model").value = [forced, saved].find(v => v && MODELS.some(m => m.id === v)) || defaultModel();
+  $("#model").onchange = () => { if (!busy) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1)); };
+  if (IS_MOBILE) $("#q").placeholder = "Message Sarvaikam";
   const auto = $("#q"); auto.oninput = () => { auto.style.height = "auto"; auto.style.height = Math.min(auto.scrollHeight, 200) + "px"; };
   auto.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); const v = auto.value; auto.value = ""; auto.oninput(); send(v); } };
   $("#f").onsubmit = e => { e.preventDefault(); const v = auto.value; auto.value = ""; auto.oninput(); send(v); };
-  $("#newchat").onclick = () => { if (busy) return; chat = null; empty(); renderChats(); };
+  const close = () => document.body.classList.remove("show-left", "show-right");
+  $("#menu").onclick = () => document.body.classList.toggle("show-left");
+  $("#settings").onclick = () => document.body.classList.toggle("show-right");
+  $("#scrim").onclick = close;
+  $("#chats").addEventListener("click", e => { if (e.target.closest(".chat-item")) close(); });
+  $("#newchat").onclick = () => { close(); if (busy) return; chat = null; empty(); renderChats(); };
   $("#clear").onclick = () => { if (confirm("Delete all chats, notes, tasks and memory stored in this browser?")) { Object.keys(localStorage).filter(k => k.startsWith("sv.")).forEach(k => localStorage.removeItem(k)); location.reload(); } };
   empty(); renderChats(); renderSide();
-  if (!navigator.gpu || !(await navigator.gpu.requestAdapter().catch(() => null))) {
-    setStatus("This browser has no WebGPU. Use a recent Chrome, Edge or Safari 26+ on a laptop or desktop.", 1);
+  if (!adapter) {
+    setStatus(IS_MOBILE
+      ? "This phone's browser has no WebGPU yet. On iPhone update to iOS 26+ (Safari); on Android use Chrome 121+."
+      : "This browser has no WebGPU. Use a recent Chrome, Edge, or Safari 26+.", 1);
     $("#send").disabled = true; return;
   }
   setStatus("Send a message to load the model (downloaded once, then cached).", 0);
-  if (await hasModelInCache($("#model").value).catch(() => false)) ensureEngine().catch(e => setStatus("Error: " + e.message, 1));
+  if (await hasModelInCache($("#model").value).catch(() => false)) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1));
 }
 boot();
