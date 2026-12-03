@@ -162,17 +162,20 @@ async function send(text) {
   if (busy || !text.trim()) return;
   busy = true; $("#send").disabled = true;
   const tStart = performance.now();
-  if (!chat) {
-    chat = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: text.trim().slice(0, 60), messages: [] };
-    await store?.upsertConversation({ id: chat.id, title: chat.title, model: $("#model").value }).catch(() => {});
-  }
+  const isNew = !chat;
+  if (isNew) chat = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: "", messages: [] };
 
   // ---- PRE-INPUT HOOKS (guardrails) ----
   const inCtx = { value: text };
   const pre = await hooks.run("pre_input", inCtx);
-  if (pre.blocked && !pre.reply) { busy = false; $("#send").disabled = false; return; }
+  if (pre.blocked && !pre.reply) { if (isNew) chat = null; busy = false; $("#send").disabled = false; return; }
   const userText = pre.blocked ? text.trim() : pre.value;
-  const userMsg = { role: "user", content: inCtx.storeValue ?? userText, show: true };
+  const safeText = inCtx.storeValue ?? userText;   // redacted: the only version that is ever stored or displayed
+  if (isNew) {
+    chat.title = safeText.slice(0, 60);
+    await store?.upsertConversation({ id: chat.id, title: chat.title, model: $("#model").value }).catch(() => {});
+  }
+  const userMsg = { role: "user", content: safeText, show: true };
   chat.messages.push(userMsg); await persist(userMsg);
   addUser(userMsg.content);
   const box = addAssistant(), parts = box.querySelector(".parts");
