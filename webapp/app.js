@@ -38,7 +38,7 @@ const T = makeTools(localStorage);
 let engine = null, loadedModel = null, busy = false, HAS_GPU = false;
 // Where the AI runs: "device" (WebLLM on WebGPU, private, downloads a model) or
 // "cloud" (Hugging Face Inference Providers with the user's own token: nothing to download).
-const where = () => localStorage.getItem("sv.engine") || (IS_MOBILE || !HAS_GPU ? "cloud" : "device");
+const where = () => localStorage.getItem("sv.engine") || "cloud";
 const hfToken = () => localStorage.getItem("sv.hf-token") || "";
 const cloudModel = () => localStorage.getItem("sv.cloud-model") || CLOUD_MODELS[0].id;
 const activeModel = () => where() === "cloud" ? cloudModel() : $("#model").value;
