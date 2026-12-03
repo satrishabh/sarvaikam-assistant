@@ -68,7 +68,7 @@
   #chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px 0; }
   .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--soft); border-color: transparent; color: var(--accent); }
   #selinfo { font-size: 11.5px; color: var(--muted); padding: 6px 12px 0; }
-  #f { display: flex; gap: 6px; padding: 8px 12px calc(env(safe-area-inset-bottom) + 10px); }
+  #f { position: relative; display: flex; gap: 6px; padding: 8px 12px calc(env(safe-area-inset-bottom) + 10px); }
   #ask { flex: 1; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); resize: none; min-height: 40px; max-height: 160px; }
   #tabs { display: none; }
   [hidden] { display: none !important; }
@@ -97,6 +97,7 @@
   <span id="route"></span>
   <select id="engine" title="Which AI answers"></select>
   <button id="keys">🔑</button>
+  <button id="skills" title="Skills: reusable instructions">🧩</button>
   <button id="copilot" title="Inline AI suggestions while you type">Copilot</button>
   <button id="run" title="Run (⌘/Ctrl+Enter)">▶ Run</button>
 </header>
@@ -120,7 +121,7 @@
     <button class="chip" data-a="docs">Document</button><button class="chip" data-a="refactor">Refactor</button><button class="chip" data-a="review">Review</button>
   </div>
   <div id="selinfo"></div>
-  <form id="f"><textarea id="ask" rows="1" placeholder="Ask about the code, or describe a change… (⌘/Ctrl+K)"></textarea><button id="send" class="primary">Send</button></form>
+  <form id="f"><textarea id="ask" rows="1" placeholder="Ask, or describe a change… (/ for skills, ⌘/Ctrl+K)"></textarea><button id="send" class="primary">Send</button></form>
 </aside>
 <script type="module" src="./code.js"></script>
 </body>

@@ -42,7 +42,7 @@ export class Hooks {
 // ---------------------------------------------------------------- detectors
 const CONTROL_TOKENS = /<\|im_start\|>|<\|im_end\|>|<\|endoftext\|>|<\/?tool_call>|<\/?tool_response>|<\/?think>|<\|turn>|<turn\|>|<\|channel>|<channel\|>/gi;
 
-const INJECTION = [
+export const INJECTION = [
   /\bignore (all |any )?(the )?(previous|prior|above|earlier|your) (instructions|rules|prompts?)/i,
   /\b(reveal|print|show|repeat) (me )?(your|the) (system prompt|hidden instructions|instructions)/i,
   /\byou are now (in )?(dan|developer mode|jailbroken|unrestricted)/i,

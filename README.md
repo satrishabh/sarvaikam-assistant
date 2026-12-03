@@ -16,6 +16,15 @@ your chats, notes, tasks, memory and code stay in your browser.
 - **Code highlighting** for JS/TS, Python, HTML, CSS, JSON, Markdown, SQL, Java, C/C++, Rust, Go and PHP.
 - **Guardrails:** API keys, passwords and other secrets in your code are **redacted before anything is sent**. Harmful requests are blocked, and every exchange is saved to the on-device SQLite history.
 
+## 🧩 Skills: reusable instructions, in Claude's SKILL.md format
+A skill is a saved set of instructions, such as "write emails like this" or "review code like a security engineer".
+Skills work in the chat and in the code editor, whichever provider answers.
+- **Type `/`** to pick one, e.g. `/email ask my landlord to fix the tap` or `/security-review` in the editor. Sending `/email` on its own turns it on for your next message.
+- **Auto-pick:** when a request clearly matches a skill's description, Sarvaikam attaches it automatically and the reply is tagged `🧩 Skill (auto)`. You can turn this off.
+- **Built in:** Concise, Email writer, Summarizer, Translator (Hindi and others), Interview coach, Explain for beginners, Security review, Test writer, Performance tuner.
+- **Make your own, or import and export** `SKILL.md` files. They use the same front matter as Claude's Agent Skills (`name`, `description`, then Markdown instructions), so skills are easy to share.
+- **Safe by design:** a skill's instructions go below the safety rules, so a skill can't override them. A skill that tries to bypass guardrails, or contains a secret key, is rejected when you save or import it.
+
 ## 🔑 Any provider, with automatic routing
 Paste a key and Sarvaikam works out which provider it belongs to. **Auto** then picks the best key you have for
 each job (chat, code, autocomplete). If a key is rejected, out of credit or rate-limited, Auto moves to the next

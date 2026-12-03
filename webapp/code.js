@@ -11,6 +11,8 @@ import { md, esc } from "./md.js";
 import { langFor, intentOf, extractCode, cleanCompletion, diffLines, hunks, diffStats, streamingView } from "./codeutil.js";
 import { Hooks, installGuardrails, findSensitive, redact } from "./hooks.js";
 import { openStore } from "./db-client.js";
+import { pickSkill, skillPrompt } from "./skills.js";
+import { skills, openSkills, attachSlash } from "./skillsui.js";
 
 const $ = s => document.querySelector(s);
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
@@ -178,10 +180,14 @@ const ACTIONS = {
 
 async function ask(text, forced) {
   text = text.trim(); if (!text || busy) return;
+  // Skill: "/security-review …", or auto-picked from its description
+  const pk = pickSkill(text, skills.enabled("code"), { auto: skills.autoOn() && !forced });
+  const skill = pk.skill;
+  if (pk.how === "slash") { text = pk.text || (skill.scope === "chat" ? "Help with this file." : `Apply the ${skill.name} skill to this code.`); }
   if (!ready()) { addMsg("ai", "Add an API key first: any provider works, and the provider is detected from the key.").querySelector(".body").append(keyButton()); return; }
-  const mode = forced || intentOf(text);
+  const mode = forced || (skill && /review|explain|security/i.test(skill.id) && pk.how === "slash" && !pk.text ? "ask" : intentOf(text));
   const pre = await hooks.run("pre_input", { value: text });
-  addMsg("me", text, mode);
+  addMsg("me", (skill ? `${skill.icon} /${skill.id} ` : "") + text, mode);
   if (pre.blocked) { addMsg("ai", pre.reply || "I can't help with that."); return; }
   busy = true; $("#send").disabled = true;
   const f = cur(), full = view.state.doc.toString();
@@ -194,10 +200,11 @@ async function ask(text, forced) {
 Reply with: 1) one or two sentences saying what you changed, then 2) the COMPLETE updated file in ONE fenced \`\`\`${lang} block.
 Keep everything that should not change exactly as it is (same style, same names). Never invent APIs. If secrets appear as [... redacted], keep those placeholders.`
     : `You are Sarvaikam Code, an expert pair programmer. Answer the question about the user's code concisely and concretely, referring to line numbers. Use short code blocks only when they help.`;
+  const systemFull = system + skillPrompt(skill);
   const user = `File: ${f.name} (${lang})\n\`\`\`${lang}\n${fileSafe.text}\n\`\`\`\n` +
     (selText ? `\nThe user selected lines ${view.state.doc.lineAt(s.from).number}–${view.state.doc.lineAt(s.to).number}:\n\`\`\`${lang}\n${selSafe.text}\n\`\`\`\n${mode === "edit" ? "Change only the selected part unless the instruction requires more, but still return the complete file.\n" : ""}` : "") +
     `\n${mode === "edit" ? "Instruction" : "Question"}: ${pre.value}`;
-  const msgs = [{ role: "system", content: system }, ...thread.slice(-6), { role: "user", content: user }];
+  const msgs = [{ role: "system", content: systemFull }, ...thread.slice(-6), { role: "user", content: user }];
   const box = addMsg("ai", ""), body = box.querySelector(".body");
   body.classList.add("cursor");
   if (fileSafe.redacted + selSafe.redacted) box.querySelector(".meta").textContent = `🛡 ${fileSafe.redacted + selSafe.redacted} secret(s) redacted before sending · `;
@@ -213,7 +220,7 @@ Keep everything that should not change exactly as it is (same style, same names)
     if (code != null && code !== full) body.append(diffView(full, code));
     else if (mode === "edit") body.append(Object.assign(document.createElement("p"), { className: "muted", textContent: code == null ? "No code came back. Try rephrasing." : "No changes were needed." }));
     thread.push({ role: "user", content: `${mode === "edit" ? "Instruction" : "Question"} about ${f.name}: ${pre.value}` }, { role: "assistant", content: post.value.slice(0, 1500) });
-    box.querySelector(".meta").textContent += `${routeText(eng().lastRoute)} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+    box.querySelector(".meta").textContent += `${skill ? `🧩 ${skill.name}${pk.how === "auto" ? " (auto)" : ""} · ` : ""}${routeText(eng().lastRoute)} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
     await log(text, post.value, eng().lastRoute);
   } catch (e) {
     body.innerHTML = md(`**Error:** ${e.message || e}`);
@@ -333,6 +340,8 @@ $("#download").onclick = () => { const a = document.createElement("a"); a.href =
 $("#run").onclick = run; $("#stop").onclick = stop;
 $("#fixerr").onclick = () => { showPanel("ai"); ask(`Fix this error from running the file:\n${lastError}`, "edit"); };
 $("#keys").onclick = () => openKeys({ changed: refreshEngine });
+$("#skills").onclick = () => openSkills({ scope: "code" });
+attachSlash($("#ask"), "code");
 $("#engine").onchange = () => { localStorage.setItem("sv.code.engine", $("#engine").value); refreshEngine(); };
 $("#copilot").onclick = () => { localStorage.setItem("sv.code.copilot", copilotOn() ? "off" : "on"); renderCopilot(); };
 const renderCopilot = () => { $("#copilot").classList.toggle("on", copilotOn()); $("#copilot").textContent = copilotOn() ? "Copilot: on" : "Copilot: off"; };
@@ -342,5 +351,7 @@ $("#ask").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isCompos
 $("#tabs").onclick = e => { const b = e.target.closest("button[data-p]"); if (b) showPanel(b.dataset.p); };
 
 renderCopilot(); refreshEngine(); openFile(active); showPanel("code");
-addMsg("ai", `**Sarvaikam Code**: your AI pair programmer.\n- Type and pause: a grey suggestion appears, **Tab** accepts (Copilot-style).\n- Select code (or not) and ask a question or describe a change: you get a **diff to review** before anything is applied (Codex-style).\n- **Run** JavaScript, HTML or Python right here.\n\nShortcuts: ⌘/Ctrl+K ask · ⌘/Ctrl+Enter run.`);
+addMsg("ai", `**Sarvaikam Code**: your AI pair programmer.\n- Type and pause: a grey suggestion appears, **Tab** accepts (Copilot-style).\n- Select code (or not) and ask a question or describe a change: you get a **diff to review** before anything is applied (Codex-style).\n- **Run** JavaScript, HTML or Python right here.\n\nType **/** for skills (e.g. \`/security-review\`, \`/tests\`) or add your own with 🧩.
+
+Shortcuts: ⌘/Ctrl+K ask · ⌘/Ctrl+Enter run.`);
 if (!ready()) $("#msgs").lastElementChild.querySelector(".body").append(keyButton());

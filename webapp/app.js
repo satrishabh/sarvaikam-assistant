@@ -6,6 +6,8 @@ import { formatContext } from "./store.js";
 import { md, esc } from "./md.js";
 import { createAutoEngine, byId, detectProvider, PROVIDERS, HF_TOKEN_PAGE, modelFor } from "./providers.js";
 import { keys, openKeys, keyCount, test as testKey } from "./keys.js";
+import { pickSkill, skillPrompt } from "./skills.js";
+import { skills, openSkills, attachSlash } from "./skillsui.js";
 
 // Families shown in the picker; the q4f16 / q4f32 build is chosen per device.
 const FAMILIES = [
@@ -46,7 +48,7 @@ const cloudReady = () => where() === "auto" ? keyCount() > 0 : keys.ready(where(
 const activeModel = () => isCloud() ? (loadedModel || where()) : $("#model").value;
 const routeLabel = r => `via ${byId(r.provider)?.label.replace(/ \(.*\)$/, "")} · ${r.model}`;
 let store = null, dbMode = "starting";
-let chat = null;   // { id, title, messages: [{ role, content, show, call?, dbId?, rating? }] }
+let chat = null, pendingSkill = null;   // { id, title, messages: [{ role, content, show, call?, dbId?, rating? }] }
 const hooks = new Hooks(e => store?.logEvent({ ...e, conversation_id: chat?.id ?? null }).catch(() => {}));
 installGuardrails(hooks);
 const TOOL_NAMES = new Set(T.schemas.map(s => s.function.name));
@@ -66,7 +68,7 @@ function errText(e) {
   return t;
 }
 
-function systemPrompt(withTools = true) {
+function systemPrompt(withTools = true, skill = null) {
   const mem = T.memories();
   return `You are Sarvaikam, a private personal assistant. The user's memory, tasks and notes live in their own browser.
 Today is ${new Date().toDateString()}.
@@ -81,7 +83,7 @@ Guidelines:
 - When asked about the user's plans or saved info, check both search_notes and list_tasks.
 - Use web_search / read_wikipedia for facts you are unsure about and cite the link.
 - Never invent tool results.
-${withTools ? TOOL_SECTION() : "\nThe tools have already run; their results are above. Now reply directly to the user in one or two friendly sentences, saying what was done or answering the question. Do not explain your reasoning and do not call any tools."}`;
+${withTools ? TOOL_SECTION() : "\nThe tools have already run; their results are above. Now reply directly to the user in one or two friendly sentences, saying what was done or answering the question. Do not explain your reasoning and do not call any tools."}${skillPrompt(skill, isSmall(activeModel()) ? 700 : 4000)}`;
 }
 
 const TOOL_SECTION = () => `
@@ -193,8 +195,24 @@ async function send(text) {
   const inCtx = { value: text };
   const pre = await hooks.run("pre_input", inCtx);
   if (pre.blocked && !pre.reply) { if (isNew) chat = null; busy = false; $("#send").disabled = false; return; }
-  const userText = pre.blocked ? text.trim() : pre.value;
-  const safeText = inCtx.storeValue ?? userText;   // redacted: the only version that is ever stored or displayed
+  let userText = pre.blocked ? text.trim() : pre.value;
+  let safeText = inCtx.storeValue ?? userText;   // redacted: the only version that is ever stored or displayed
+  // ---- SKILL: "/name …" or auto-picked from its description (a pending one from "/name" alone) ----
+  let skill = null, skillHow = null;
+  if (!pre.blocked) {
+    const p = pickSkill(userText, skills.enabled("chat"), { auto: skills.autoOn() });
+    if (p.how === "slash") { skill = p.skill; skillHow = "slash"; userText = p.text; safeText = safeText.replace(/^\/[a-z0-9-]+\s*/i, ""); }
+    else if (pendingSkill) { skill = pendingSkill; skillHow = "slash"; }
+    else if (p.skill) { skill = p.skill; skillHow = "auto"; }
+    pendingSkill = null;
+    if (skillHow === "slash" && !userText) {   // just "/email": arm it for the next message
+      pendingSkill = skill; if (isNew) chat = null; busy = false; $("#send").disabled = false;
+      setStatus(`🧩 ${skill.name} is on for your next message. What should it work on?`, 1);
+      $("#q").placeholder = `${skill.icon} ${skill.name}: type your request…`; $("#q").focus();
+      return;
+    }
+    $("#q").placeholder = IS_MOBILE ? "Message Sarvaikam" : "Ask anything… (Enter to send, / for skills)";
+  }
   if (isNew) {
     chat.title = safeText.slice(0, 60);
     await store?.upsertConversation({ id: chat.id, title: chat.title, model: activeModel() }).catch(() => {});
@@ -203,6 +221,7 @@ async function send(text) {
   chat.messages.push(userMsg); await persist(userMsg);
   addUser(userMsg.content);
   const box = addAssistant(), parts = box.querySelector(".parts");
+  if (skill) box.dataset.skill = `🧩 ${skill.name}${skillHow === "auto" ? " (auto)" : ""}`;
   let bubble = newBubble(parts);
 
   if (pre.blocked) {  // answered by a guardrail: no model needed, instant
@@ -252,7 +271,7 @@ async function send(text) {
              .map(m => ({ ...m, content: m.call ?? (m.role === "assistant" ? stripToolCalls(m.content) : m.content) })),
            ...chat.messages.slice(turnStart)]
         : windowed(chat.messages);
-      const msgs = [{ role: "system", content: systemPrompt(!answerMode) },
+      const msgs = [{ role: "system", content: systemPrompt(!answerMode, skill) },
         ...history.map(m => ({ role: m.role, content: promptFor(m) }))];
       let raw = "", t0 = performance.now(), tokens = 0;
       const stream = await eng.chat.completions.create(eng.kind === "cloud"
@@ -365,7 +384,7 @@ async function consentToDownload(bubble) {
 function finish(box, parts, final) {
   parts.querySelectorAll(".cursor").forEach(b => { b.classList.remove("cursor"); if (!b.textContent.trim()) b.remove(); });
   if (!parts.querySelector(".bubble")) { const b = newBubble(parts); b.classList.remove("cursor"); b.innerHTML = md("Sorry, I couldn't finish that. Try rephrasing, or pick a larger model in Settings."); }
-  const meta = [box.dataset.rag, box.dataset.route, final?.tokens_per_s && `${final.tokens_per_s} tok/s`, final?.latency_ms && `${(final.latency_ms / 1000).toFixed(1)} s`].filter(Boolean);
+  const meta = [box.dataset.skill, box.dataset.rag, box.dataset.route, final?.tokens_per_s && `${final.tokens_per_s} tok/s`, final?.latency_ms && `${(final.latency_ms / 1000).toFixed(1)} s`].filter(Boolean);
   if (meta.length) { const s = document.createElement("div"); s.className = "stats"; s.textContent = meta.join(" · "); parts.append(s); }
   if (final?.dbId) parts.append(feedbackEl(final));
   renderChats(); renderSide();
@@ -402,7 +421,7 @@ function empty() {
     <div>${isCloud()
       ? "A personal AI assistant and coding copilot. Bring a key from <b>any provider</b> (Claude, OpenAI, Gemini, Azure, AWS Bedrock, Hugging Face, Groq…) and Auto picks the best one for each job. Chats, notes, tasks and memory stay in this browser. Try the <a href='./code.html'>code editor</a>."
       : "A private AI assistant that runs <b>entirely in your browser</b>. The model runs on your own GPU, and your chats, notes, tasks and memory never leave this device."}</div>
-    <div class="chips">${["What can you do?", "Remind me to call the bank on Friday", "I prefer short answers", "What's 18% GST on 12,450?", "Who invented the transistor?"]
+    <div class="chips">${["What can you do?", "Remind me to call the bank on Friday", "I prefer short answers", "What's 18% GST on 12,450?", "/email Ask my landlord to fix the leaking tap"]
       .map(t => `<button type="button">${t}</button>`).join("")}</div></div>`;
   $("#log").querySelectorAll(".chips button").forEach(b => b.onclick = () => send(b.textContent));
 }
@@ -444,6 +463,8 @@ function renderSide() {
   $("#tasks").textContent = T.listTasks();
 }
 
+function renderSkillsBtn() { $("#skillsbtn").textContent = `🧩 Skills (${skills.enabled("chat").length} on${skills.autoOn() ? ", auto" : ""})`; }
+
 function refreshWhere() {
   const ready = new Set(keys.configured());
   $("#where").innerHTML = [`<option value="auto">✨ Auto: best key for each job${ready.size ? ` (${ready.size})` : ""}</option>`,
@@ -475,6 +496,8 @@ async function boot() {
   $("#model").onchange = () => { if (!busy) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1)); };
   const reload = () => { refreshWhere(); if (!busy && (isCloud() ? cloudReady() : !IS_MOBILE)) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1)); };
   $("#where").onchange = () => { localStorage.setItem("sv.engine", $("#where").value); engine = null; loadedModel = null; reload(); };
+  $("#skillsbtn").onclick = () => openSkills({ scope: "chat", changed: renderSkillsBtn });
+  renderSkillsBtn(); attachSlash($("#q"), "chat");
   $("#keysbtn").onclick = () => openKeys({ changed: () => { engine = isCloud() ? null : engine; reload(); } });
   if (IS_MOBILE) $("#q").placeholder = "Message Sarvaikam";
   const auto = $("#q"); auto.oninput = () => { auto.style.height = "auto"; auto.style.height = Math.min(auto.scrollHeight, 200) + "px"; };

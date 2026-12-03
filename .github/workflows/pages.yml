@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test webapp/tools.test.mjs webapp/hooks.test.mjs webapp/store.test.mjs webapp/providers.test.mjs webapp/codeutil.test.mjs
+      - run: node --test webapp/tools.test.mjs webapp/hooks.test.mjs webapp/store.test.mjs webapp/providers.test.mjs webapp/codeutil.test.mjs webapp/skills.test.mjs
 
   deploy:
     needs: test
