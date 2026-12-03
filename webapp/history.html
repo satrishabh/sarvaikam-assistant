@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sarvaikam: history & insights</title>
+<style>
+  :root { --bg:#f7f7f5; --panel:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#e5e5e2; --accent:#3a5ccc; --user:#eef1fb; --warn:#b26a00; --bad:#c0392b; --ok:#2f8f5b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161617; --panel:#1f1f21; --ink:#ececee; --muted:#9a9aa0; --line:#2e2e31; --accent:#7d9bff; --user:#262a38; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 12px; padding: calc(env(safe-area-inset-top) + 12px) 20px 12px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 17px; margin: 0; flex: 1; }
+  a { color: var(--accent); }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 6px 11px; font-size: 13.5px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 18px 16px 40px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .card b { display: block; font-size: 22px; font-weight: 600; }
+  .card span { font-size: 12px; color: var(--muted); }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+  .tabs button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .grid { display: grid; grid-template-columns: 320px 1fr; gap: 14px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; min-height: 120px; }
+  input[type=search] { width: 100%; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); margin-bottom: 8px; }
+  .item { padding: 8px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  .item:hover, .item.on { background: var(--user); }
+  .item small { color: var(--muted); display: block; font-size: 12px; }
+  .msg { margin: 8px 0; padding: 8px 11px; border-radius: 10px; white-space: pre-wrap; font-size: 14px; }
+  .msg.user { background: var(--user); }
+  .msg.hidden { border: 1px dashed var(--line); color: var(--muted); font: 12px ui-monospace, Menlo, monospace; }
+  .msg .meta { display: block; font-size: 11.5px; color: var(--muted); margin-top: 4px; white-space: normal; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  .a-block { color: var(--bad); font-weight: 600; } .a-modify { color: var(--accent); } .a-warn { color: var(--warn); }
+  mark { background: #ffe58a; color: inherit; border-radius: 3px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  label.toggle { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <a href="./" aria-label="Back to chat">← Chat</a>
+  <h1>History &amp; insights</h1>
+  <button id="export">⬇ Export .sqlite</button>
+</header>
+<main>
+  <div class="cards" id="cards"></div>
+  <div class="tabs">
+    <button data-tab="conv" class="on">Conversations</button>
+    <button data-tab="guard">Guardrail log</button>
+    <button data-tab="hooks">Hook summary</button>
+  </div>
+  <section id="tab-conv" class="grid">
+    <div class="panel">
+      <input type="search" id="q" placeholder="Search all conversations…">
+      <div id="list"></div>
+    </div>
+    <div class="panel">
+      <label class="toggle"><input type="checkbox" id="internals"> show tool calls &amp; results</label>
+      <div id="view" class="muted">Pick a conversation.</div>
+    </div>
+  </section>
+  <section id="tab-guard" class="panel" hidden><table id="events"></table></section>
+  <section id="tab-hooks" class="panel" hidden><table id="summary"></table>
+    <p class="muted">Pipeline per message: <b>pre_input</b> (input limits, control tokens, harmful requests, self-harm support, prompt injection, secrets/PII) →
+      RAG → model → <b>pre_tool</b> (allowlist, call cap, destructive intent, no secret storage) → tool → <b>post_tool</b> (sanitize, fence external content) →
+      <b>post_output</b> (strip artifacts, stray scripts, secret leaks, unbacked action claims).</p>
+  </section>
+  <p class="muted" id="mode"></p>
+</main>
+<script type="module" src="./history.js"></script>
+</body>
+</html>

@@ -123,6 +123,12 @@ export function confirmAction(name, args, result) {
 
 // ---- safe calculator: recursive-descent parser, no eval ----
 export function calc(src) {
+  src = String(src)
+    .replace(/\b\d{1,3}(?:,\d{2})*,\d{3}\b/g, m => m.replace(/,/g, ""))  // 12,450 / 1,00,000 -> plain digits
+    .replace(/[₹$€£]|\b(rs\.?|inr|rupees?|usd|dollars?)\b/gi, "")    // currency words
+    .replace(/(\d+(?:\.\d+)?)\s*%\s*of\s*/gi, "($1/100)*")         // 18% of 4500
+    .replace(/(\d+(?:\.\d+)?)\s*%(?!\s*[\d(])/g, "($1/100)")        // 18%  (but 10 % 3 stays modulo)
+    .replace(/(\d)\s*[x×]\s*(?=[\d(])/g, "$1*").trim();             // 3 x 4
   const toks = String(src).match(/\d+\.?\d*(?:e[+-]?\d+)?|\*\*|[A-Za-z_]+|[-+*/%^(),]/g) ?? [];
   if (toks.join("") !== String(src).replace(/\s+/g, "")) throw new Error("unsupported expression");
   let i = 0;

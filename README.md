@@ -24,6 +24,18 @@ For small models the agent harness keeps them on track: it confirms actions itse
 recent visible turns, and only allows destructive actions (complete task, forget) when you ask for them.
 Web search uses Wikipedia, and there's no file access, because browsers sandbox that.
 
+**What's inside the web app**
+- **Guardrails as hooks.** Every message passes through four hook stages, and every decision is logged:
+  - `pre_input`: input limits, role-spoofing tokens, clearly harmful requests (blocked), self-harm (support resources instead of a refusal), system-prompt extraction, prompt injection, and secret/PII detection. The database only ever stores redacted text, and passwords are never saved.
+  - `pre_tool`: tool allowlist, a cap on calls per turn, destructive actions only when you ask for them, and no secrets in memory or notes.
+  - `post_tool`: control-token stripping, plus fencing of external (Wikipedia) content against indirect injection.
+  - `post_output`: artifact cleanup, stray-script removal, system-prompt leak replacement, secret redaction, and corrections when the model claims an action it never ran.
+- **SQLite history.** A real SQLite database (WASM + OPFS) on your device holds conversations, messages, feedback, guardrail events and documents. The **History & insights** page has search, transcripts, the guardrail log, hook stats and `.sqlite` export.
+- **RAG.** Upload .txt/.md documents. Notes are indexed too, and so are past conversations. Retrieval uses SQLite FTS5 (BM25), so no extra model is downloaded.
+- **Learns from feedback.** Answers you rate 👍 are reused as style examples for similar questions; 👎 answers are never retrieved.
+- **Fast.** Qwen3 1.7B (2 GB) is the default, at ~70–85 tok/s on an M-series Mac. The model starts loading when the page opens. Guardrail answers are instant, and confirmations for actions skip a model pass.
+- **Phones.** Nothing is downloaded until you tap "Download model".
+
 It's hosted on GitHub Pages and deployed GitOps-style: every push to `main` that touches `webapp/`
 runs the tests and redeploys (`.github/workflows/pages.yml`).
 

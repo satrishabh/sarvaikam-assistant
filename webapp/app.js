@@ -1,13 +1,16 @@
 import { CreateWebWorkerMLCEngine, hasModelInCache, prebuiltAppConfig } from "https://esm.run/@mlc-ai/web-llm@0.2.89";
 import { makeTools, parseToolCalls, stripToolCalls, confirmAction, ACTION_TOOLS } from "./tools.js";
+import { Hooks, installGuardrails } from "./hooks.js";
+import { openStore } from "./db-client.js";
+import { formatContext } from "./store.js";
 
 // Families shown in the picker; the q4f16 / q4f32 build is chosen per device.
 const FAMILIES = [
-  { base: "Qwen3.5-0.8B", label: "Tiny: Qwen3.5 0.8B (older phones, basic)" },
-  { base: "Qwen3-1.7B", label: "Small: Qwen3 1.7B (phones, recommended)" },
+  { base: "Qwen3-1.7B", label: "⚡ Fast: Qwen3 1.7B (recommended)" },
+  { base: "Qwen3.5-4B", label: "Smart: Qwen3.5 4B" },
+  { base: "Qwen3.5-9B", label: "Smartest: Qwen3.5 9B (16 GB+ RAM)" },
   { base: "Qwen3.5-2B", label: "Small: Qwen3.5 2B" },
-  { base: "Qwen3.5-4B", label: "Balanced: Qwen3.5 4B (laptops)" },
-  { base: "Qwen3.5-9B", label: "Smart: Qwen3.5 9B (16 GB+ RAM)" },
+  { base: "Qwen3.5-0.8B", label: "Tiny: Qwen3.5 0.8B (old phones, basic)" },
 ];
 const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -32,14 +35,17 @@ const HISTORY_CHARS = () => (IS_MOBILE || GPU.low ? 3000 : 9000);
 const $ = s => document.querySelector(s);
 const T = makeTools(localStorage);
 let engine = null, loadedModel = null, busy = false;
-let chats = JSON.parse(localStorage.getItem("sv.chats") || "[]");
-let chat = null;
-const saveChats = () => localStorage.setItem("sv.chats", JSON.stringify(chats.slice(0, 50)));
+let store = null, dbMode = "starting";
+let chat = null;   // { id, title, messages: [{ role, content, show, call?, dbId?, rating? }] }
+const hooks = new Hooks(e => store?.logEvent({ ...e, conversation_id: chat?.id ?? null }).catch(() => {}));
+installGuardrails(hooks);
+const TOOL_NAMES = new Set(T.schemas.map(s => s.function.name));
 
 function defaultModel() {
   const mem = navigator.deviceMemory || 8;
-  // Phones: Qwen3 1.7B is the smallest model that uses tools reliably; 0.8B only on <=4 GB devices.
-  const pick = IS_MOBILE || GPU.low ? (mem <= 4 ? "Qwen3.5-0.8B" : "Qwen3-1.7B") : mem >= 8 ? "Qwen3.5-4B" : "Qwen3.5-2B";
+  // Qwen3 1.7B + the small-model harness is accurate and the fastest to download (2 GB)
+  // and run (~70 tok/s): the default everywhere. 0.8B only on <=4 GB phones.
+  const pick = (IS_MOBILE || GPU.low) && mem <= 4 ? "Qwen3.5-0.8B" : "Qwen3-1.7B";
   return (MODELS.find(m => m.id.startsWith(pick)) || MODELS[0]).id;
 }
 
@@ -98,9 +104,6 @@ Assistant:
 
 // Small models (<= 2B) chain unrelated tool calls; after one round they just answer.
 const isSmall = id => /-(0\.\d+|1\.\d+|2)B-/.test(id);
-// Destructive tools run only when the user actually asked for that change.
-const NEEDS_INTENT = { complete_task: /\b(done|did|finish|complete|completed|tick|mark|check off|paid|cancel)/i,
-                       forget: /\b(forget|delete|remove|erase|clear|wrong|incorrect)/i };
 
 // ---------------- model ----------------
 // Serialize loads: page boot, the model picker and send() may all ask at once.
@@ -148,19 +151,65 @@ function windowed(messages) {
   return out;
 }
 
+async function persist(m) {
+  if (!store) return;
+  try { m.dbId = await store.addMessage({ conversation_id: chat.id, role: m.role, content: m.content, visible: m.show,
+    call: m.call, model: m.model, latency_ms: m.latency_ms, tokens_per_s: m.tokens_per_s }); }
+  catch (e) { console.warn("history not saved:", e); }
+}
+
 async function send(text) {
   if (busy || !text.trim()) return;
   busy = true; $("#send").disabled = true;
-  if (!chat) { chat = { id: Date.now().toString(36), title: text.slice(0, 50), messages: [] }; chats.unshift(chat); }
-  const turnStart = chat.messages.length;
-  chat.messages.push({ role: "user", content: text, show: true });
-  addUser(text);
+  const tStart = performance.now();
+  if (!chat) {
+    chat = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: text.trim().slice(0, 60), messages: [] };
+    await store?.upsertConversation({ id: chat.id, title: chat.title, model: $("#model").value }).catch(() => {});
+  }
+
+  // ---- PRE-INPUT HOOKS (guardrails) ----
+  const inCtx = { value: text };
+  const pre = await hooks.run("pre_input", inCtx);
+  if (pre.blocked && !pre.reply) { busy = false; $("#send").disabled = false; return; }
+  const userText = pre.blocked ? text.trim() : pre.value;
+  const userMsg = { role: "user", content: inCtx.storeValue ?? userText, show: true };
+  chat.messages.push(userMsg); await persist(userMsg);
+  addUser(userMsg.content);
   const box = addAssistant(), parts = box.querySelector(".parts");
   let bubble = newBubble(parts);
+
+  if (pre.blocked) {  // answered by a guardrail: no model needed, instant
+    const reply = { role: "assistant", content: pre.reply, show: true, model: `guardrail:${pre.hook}` };
+    bubble.innerHTML = md(pre.reply); chat.messages.push(reply); await persist(reply);
+    return finish(box, parts, reply);
+  }
+
+  const turnStart = chat.messages.length - 1;
+  let final = null;
   try {
+    // ---- RAG: retrieve from notes, uploaded docs, past chats and liked answers ----
+    const small = isSmall($("#model").value);
+    let context = "";
+    if (store) {
+      const r = await store.retrieve(userText, { conversationId: chat.id, k: small ? 2 : 3 }).catch(() => null);
+      if (r) {
+        context = formatContext(r);
+        if (small) context = context.slice(0, 1200);
+        if (context) box.dataset.rag = `📚 used ${r.docs.length} doc · ${r.memories.length} past · ${r.liked.length} liked`;
+      }
+    }
+    const notes = inCtx.notes.length ? `[Safety notes: ${inCtx.notes.join(" ")}]\n` : "";
+    const promptFor = m => m === userMsg && (context || notes) ? `${notes}${context ? context + "\n\n[User message]\n" : ""}${m.content}` : m.content;
+
+    if (!engine && IS_MOBILE && !(await consentToDownload(bubble))) {
+      const reply = { role: "assistant", show: true, model: "none",
+        content: "No problem, nothing was downloaded. The assistant needs its model to answer; tap **Download** whenever you're on Wi-Fi." };
+      bubble.innerHTML = md(reply.content); chat.messages.push(reply); await persist(reply);
+      return finish(box, parts, reply);
+    }
     const eng = await ensureEngine();
-    let lastSig = "", answerMode = false, lastResults = [];
-    const small = isSmall(loadedModel);
+    let lastSig = "", answerMode = false, lastResults = [], turnCalls = 0, tps = null;
+    const toolsRun = [];
     for (let round = 0; round <= MAX_ROUNDS; round++) {
       if (round === MAX_ROUNDS) answerMode = true;
       // Small models drift when the history is full of tool internals: give them only the
@@ -171,7 +220,7 @@ async function send(text) {
            ...chat.messages.slice(turnStart)]
         : windowed(chat.messages);
       const msgs = [{ role: "system", content: systemPrompt(!answerMode) },
-        ...history.map(({ role, content }) => ({ role, content }))];
+        ...history.map(m => ({ role: m.role, content: promptFor(m) }))];
       let raw = "", t0 = performance.now(), tokens = 0;
       const stream = await eng.chat.completions.create({
         messages: msgs, stream: true, temperature: 0.7, top_p: 0.9, max_tokens: 1024,
@@ -181,56 +230,99 @@ async function send(text) {
       for await (const chunk of stream) {
         const d = chunk.choices[0]?.delta?.content;
         if (d) { raw += d; tokens++; bubble.innerHTML = md(stripToolCalls(raw)); scroll(); }
-        if (chunk.usage) box.dataset.stats = `${chunk.usage.extra?.decode_tokens_per_s?.toFixed(1) ?? (tokens / ((performance.now() - t0) / 1000)).toFixed(1)} tok/s`;
+        if (chunk.usage) tps = chunk.usage.extra?.decode_tokens_per_s ?? tokens / ((performance.now() - t0) / 1000);
       }
       raw = raw.split("<|im_start|>")[0];
       const calls = answerMode ? [] : parseToolCalls(raw);
-      if (answerMode && !stripToolCalls(raw) && lastResults.length) {  // model said nothing: show the results
-        raw = lastResults.join("\n\n");
-        bubble.innerHTML = md(raw);
+      if (answerMode && !stripToolCalls(raw) && lastResults.length) raw = lastResults.join("\n\n");  // model said nothing: show results
+      if (!calls.length) {
+        final = { role: "assistant", content: raw, show: true, toolsRun };
+        break;
       }
-      chat.messages.push({ role: "assistant", content: raw, show: !!stripToolCalls(raw) });
-      if (!stripToolCalls(raw)) bubble.remove();
-      if (!calls.length) break;
       const sig = JSON.stringify(calls);
-      if (sig === lastSig) { chat.messages.pop(); answerMode = true; bubble = newBubble(parts); continue; }  // repeating itself: just answer
+      if (sig === lastSig) { answerMode = true; continue; }  // repeating itself: just answer
       lastSig = sig;
+      const callMsg = { role: "assistant", content: raw, show: false };
+      chat.messages.push(callMsg); await persist(callMsg);
+      bubble.remove();
+
       const responses = [], confirmations = [];
       lastResults = [];
       for (const c of calls) {
         const el = toolEl(c.name, c.arguments); parts.append(el);
-        const gate = NEEDS_INTENT[c.name];
-        const result = gate && !gate.test(text)
-          ? `Skipped: the user did not ask to ${c.name.replace("_", " ")}. Do not do this unless asked.`
-          : await T.run(c.name, c.arguments);
+        // ---- PRE-TOOL HOOKS ----
+        const gate = await hooks.run("pre_tool", { value: c, userText, turnCalls: turnCalls++, tools: TOOL_NAMES });
+        let result = gate.blocked ? gate.reply : await T.run(c.name, c.arguments);
+        // ---- POST-TOOL HOOKS ----
+        if (!gate.blocked) result = (await hooks.run("post_tool", { value: result, name: c.name })).value;
+        const ok = !gate.blocked && !/^(Error|No )/.test(result);
+        toolsRun.push({ name: c.name, ok });
+        if (ok && c.name === "save_note") store?.indexDocument({ title: c.arguments.title, text: c.arguments.content, source: "note", key: `note:${c.arguments.title}` }).catch(() => {});
         el.querySelector("pre").textContent = result;
+        el.classList.toggle("blocked", gate.blocked);
         responses.push(`<tool_response>\n${result}\n</tool_response>`);
         lastResults.push(result);
-        confirmations.push(ACTION_TOOLS.has(c.name) || result.startsWith("Skipped") ? confirmAction(c.name, c.arguments, result) : null);
+        confirmations.push(ACTION_TOOLS.has(c.name) || gate.blocked ? confirmAction(c.name, c.arguments, result) : null);
       }
-      chat.messages.push({ role: "user", content: responses.join("\n"), show: false, tool: true });
+      const respMsg = { role: "user", content: responses.join("\n"), show: false };
+      chat.messages.push(respMsg); await persist(respMsg);
       if (small) answerMode = true;
       bubble = newBubble(parts);
       if (small && confirmations.every(Boolean)) {  // only actions: confirm them ourselves, skip a model pass
-        const reply = confirmations.join("\n\n");
-        bubble.innerHTML = md(reply);
-        // Remember the call that produced it: small models are shown the call, not this text,
-        // so they learn "request -> tool call" instead of parroting a confirmation.
-        chat.messages.push({ role: "assistant", content: reply, show: true, call: raw });
+        // Small models are shown the call (not this text) later, so they learn "request -> tool call".
+        final = { role: "assistant", content: confirmations.join("\n\n"), show: true, call: raw, toolsRun };
         break;
       }
     }
+    // ---- POST-OUTPUT HOOKS ----
+    final ??= { role: "assistant", content: lastResults.join("\n\n") || "", show: true, toolsRun };
+    const post = await hooks.run("post_output", { value: final.content, userText, toolsRun: final.toolsRun });
+    final.content = post.value;
+    Object.assign(final, { model: loadedModel, latency_ms: Math.round(performance.now() - tStart), tokens_per_s: tps ? Math.round(tps * 10) / 10 : null });
+    delete final.toolsRun;
+    if (final.content.trim()) { bubble.innerHTML = md(final.content); chat.messages.push(final); await persist(final); }
   } catch (e) {
     console.error(e);
     if (!parts.contains(bubble)) bubble = newBubble(parts);
     bubble.innerHTML = md(`**Error:** ${errText(e)}`);
     if (/lost|memory|OOM/i.test(String(e?.message ?? e))) { engine = null; loadedModel = null; }  // recreate next time
   }
+  return finish(box, parts, final);
+}
+
+// Phones never download a model without an explicit tap (it's ~2 GB of data).
+async function consentToDownload(bubble) {
+  const id = $("#model").value;
+  if (localStorage.getItem("sv.download-ok") === id || await hasModelInCache(id).catch(() => false)) return true;
+  const gb = (prebuiltAppConfig.model_list.find(m => m.model_id === id)?.vram_required_MB / 1024 || 2).toFixed(1);
+  bubble.classList.remove("cursor");
+  bubble.innerHTML = `<p>To answer, Sarvaikam needs to download its AI model <b>once</b> (about ${gb} GB). It then runs fully on this phone, offline and private.</p>
+    <p><button class="dl yes">Download model (${gb} GB)</button> <button class="dl no">Not now</button></p><p class="hint">Tip: use Wi-Fi.</p>`;
+  const ok = await new Promise(res => { bubble.querySelector(".yes").onclick = () => res(true); bubble.querySelector(".no").onclick = () => res(false); });
+  bubble.innerHTML = ""; bubble.classList.add("cursor");
+  if (ok) localStorage.setItem("sv.download-ok", id);
+  return ok;
+}
+
+function finish(box, parts, final) {
   parts.querySelectorAll(".cursor").forEach(b => { b.classList.remove("cursor"); if (!b.textContent.trim()) b.remove(); });
   if (!parts.querySelector(".bubble")) { const b = newBubble(parts); b.classList.remove("cursor"); b.innerHTML = md("Sorry, I couldn't finish that. Try rephrasing, or pick a larger model in Settings."); }
-  if (box.dataset.stats) { const s = document.createElement("div"); s.className = "stats"; s.textContent = box.dataset.stats; parts.append(s); }
-  saveChats(); renderChats(); renderSide();
+  const meta = [box.dataset.rag, final?.tokens_per_s && `${final.tokens_per_s} tok/s`, final?.latency_ms && `${(final.latency_ms / 1000).toFixed(1)} s`].filter(Boolean);
+  if (meta.length) { const s = document.createElement("div"); s.className = "stats"; s.textContent = meta.join(" · "); parts.append(s); }
+  if (final?.dbId) parts.append(feedbackEl(final));
+  renderChats(); renderSide();
   busy = false; $("#send").disabled = false; $("#q").focus();
+}
+
+function feedbackEl(m) {
+  const d = document.createElement("div"); d.className = "fb";
+  const paint = () => d.querySelectorAll("button").forEach(b => b.classList.toggle("on", +b.dataset.r === m.rating));
+  d.innerHTML = `<button data-r="1" title="Good answer: Sarvaikam will reuse this style">👍</button><button data-r="-1" title="Bad answer: never reused">👎</button>`;
+  d.querySelectorAll("button").forEach(b => b.onclick = async () => {
+    const r = m.rating === +b.dataset.r ? 0 : +b.dataset.r;
+    await store?.setFeedback(m.dbId, r); m.rating = r || undefined; paint();
+  });
+  paint(); return d;
 }
 
 // ---------------- UI ----------------
@@ -274,25 +366,37 @@ function empty() {
       .map(t => `<button type="button">${t}</button>`).join("")}</div></div>`;
   $("#log").querySelectorAll(".chips button").forEach(b => b.onclick = () => send(b.textContent));
 }
-function openChat(c) {
-  if (busy) return; chat = c; $("#log").innerHTML = "";
-  for (const m of c.messages) {
+async function openChat(id) {
+  if (busy || !store) return;
+  const rows = await store.getMessages(id);
+  const conv = (await store.listConversations()).find(c => c.id === id);
+  chat = { id, title: conv?.title ?? "Chat", messages: rows.map(r => ({ role: r.role, content: r.content, show: !!r.visible, call: r.call ?? undefined, dbId: r.id, rating: r.rating ?? undefined })) };
+  $("#log").innerHTML = "";
+  for (const m of chat.messages) {
     if (!m.show) continue;
     if (m.role === "user") addUser(m.content);
-    else { const b = addAssistant(); b.querySelector(".parts").innerHTML = `<div class="bubble">${md(stripToolCalls(m.content))}</div>`; }
+    else { const b = addAssistant(), p = b.querySelector(".parts"); p.innerHTML = `<div class="bubble">${md(stripToolCalls(m.content))}</div>`; p.append(feedbackEl(m)); }
   }
-  if (!c.messages.length) empty();
+  if (!chat.messages.length) empty();
   renderChats();
 }
-function renderChats() {
+async function renderChats() {
+  if (!store) return;
+  const list = await store.listConversations(60).catch(() => []);
   $("#chats").innerHTML = "";
-  for (const c of chats) {
-    const d = document.createElement("div"); d.className = "chat-item" + (c === chat ? " active" : "");
+  for (const c of list) {
+    const d = document.createElement("div"); d.className = "chat-item" + (c.id === chat?.id ? " active" : "");
     d.innerHTML = `<span>${esc(c.title)}</span><button title="Delete">✕</button>`;
-    d.onclick = () => openChat(c);
-    d.querySelector("button").onclick = e => { e.stopPropagation(); chats = chats.filter(x => x !== c); if (c === chat) { chat = null; empty(); } saveChats(); renderChats(); };
+    d.onclick = () => openChat(c.id);
+    d.querySelector("button").onclick = async e => { e.stopPropagation(); await store.deleteConversation(c.id); if (c.id === chat?.id) { chat = null; empty(); } renderChats(); };
     $("#chats").append(d);
   }
+}
+async function renderDocs() {
+  if (!store) return;
+  const docs = await store.listDocuments().catch(() => []);
+  $("#docs").innerHTML = docs.length ? docs.map(d => `<div class="doc"><span>${d.source === "note" ? "📝" : "📄"} ${esc(d.title)} <small>(${d.chunks})</small></span><button data-id="${d.id}" title="Remove">✕</button></div>`).join("") : "Upload .txt / .md files to let Sarvaikam answer from them.";
+  $("#docs").querySelectorAll("button").forEach(b => b.onclick = async () => { await store.deleteDocument(+b.dataset.id); renderDocs(); });
 }
 function renderSide() {
   const m = T.memories();
@@ -323,15 +427,44 @@ async function boot() {
   $("#scrim").onclick = close;
   $("#chats").addEventListener("click", e => { if (e.target.closest(".chat-item")) close(); });
   $("#newchat").onclick = () => { close(); if (busy) return; chat = null; empty(); renderChats(); };
-  $("#clear").onclick = () => { if (confirm("Delete all chats, notes, tasks and memory stored in this browser?")) { Object.keys(localStorage).filter(k => k.startsWith("sv.")).forEach(k => localStorage.removeItem(k)); location.reload(); } };
-  empty(); renderChats(); renderSide();
+  $("#clear").onclick = async () => {
+    if (!confirm("Delete all chats, history, documents, notes, tasks and memory stored in this browser?")) return;
+    await store?.wipe().catch(() => {});
+    Object.keys(localStorage).filter(k => k.startsWith("sv.") && k !== "sv.model").forEach(k => localStorage.removeItem(k));
+    location.reload();
+  };
+  $("#upload").onchange = async e => {
+    for (const f of e.target.files) {
+      if (f.size > 5e6) { alert(`${f.name} is over 5 MB`); continue; }
+      const r = await store.indexDocument({ title: f.name, text: await f.text(), source: "upload", key: `upload:${f.name}` });
+      setStatus(`Indexed ${f.name} (${r.chunks} chunks) for answers`, 1);
+    }
+    e.target.value = ""; renderDocs();
+  };
+
+  // ---- SQLite history (OPFS) ----
+  try {
+    store = openStore();
+    dbMode = await store.mode();
+    const old = JSON.parse(localStorage.getItem("sv.chats") || "[]");   // one-time migration
+    for (const c of old.reverse()) {
+      await store.upsertConversation({ id: c.id, title: c.title });
+      for (const m of c.messages) await store.addMessage({ conversation_id: c.id, role: m.role, content: m.content, visible: !!m.show, call: m.call });
+    }
+    if (old.length) localStorage.removeItem("sv.chats");
+  } catch (e) { console.warn("SQLite unavailable:", e); store = null; dbMode = "off"; }
+  $("#dbmode").textContent = dbMode.startsWith("persistent") ? "Saved in on-device SQLite." : `History: ${dbMode}`;
+  empty(); renderChats(); renderSide(); renderDocs();
   if (!adapter) {
     setStatus(IS_MOBILE
       ? "This phone's browser has no WebGPU yet. On iPhone update to iOS 26+ (Safari); on Android use Chrome 121+."
       : "This browser has no WebGPU. Use a recent Chrome, Edge, or Safari 26+.", 1);
     $("#send").disabled = true; return;
   }
-  setStatus("Send a message to load the model (downloaded once, then cached).", 0);
-  if (await hasModelInCache($("#model").value).catch(() => false)) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1));
+  // Start loading right away (desktop, or if already cached) so the model is ready by the
+  // time the first message is typed. Phones wait for the first message to save mobile data.
+  const cached = await hasModelInCache($("#model").value).catch(() => false);
+  if (cached || !IS_MOBILE) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1));
+  else setStatus("The AI model isn't downloaded yet. You'll be asked before anything is downloaded.", 0);
 }
 boot();

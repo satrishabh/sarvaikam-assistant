@@ -76,3 +76,13 @@ test("bare JSON tool calls (tags forgotten)", () => {
   assert.equal(stripToolCalls(t), "");
   assert.deepEqual(parseToolCalls('Use {"name": "x"} like this'), []);
 });
+
+test("calculator understands percentages, Indian/Western commas and currency", () => {
+  assert.equal(calc("18% of 4,500"), 810);
+  assert.equal(calc("12,450 * 18%"), 2241);
+  assert.equal(calc("₹1,00,000 + 2,500"), 102500);
+  assert.equal(calc("25000 rupees"), 25000);
+  assert.equal(calc("10 % 3"), 1);
+  assert.equal(calc("3 x 4"), 12);
+  assert.equal(calc("max(1, 200) + exp(0)"), 201);
+});

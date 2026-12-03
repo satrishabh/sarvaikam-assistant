@@ -85,6 +85,18 @@
   .gh { margin: auto 16px 14px; font-size: 12px; color: var(--muted); }
   .gh a { color: var(--muted); }
   .topbar, #scrim { display: none; }
+  button.dl { border: 0; border-radius: 9px; padding: 8px 14px; font-weight: 600; background: var(--accent); color: var(--accent-ink); }
+  button.dl.no { background: var(--user); color: var(--ink); }
+  .fb { display: flex; gap: 4px; margin-top: 4px; }
+  .fb button { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 1px 7px; font-size: 13px; opacity: .55; }
+  .fb button:hover, .fb button.on { opacity: 1; border-color: var(--accent); }
+  .tool.blocked summary { color: #c0392b; }
+  .doc { display: flex; justify-content: space-between; gap: 6px; font-size: 12.5px; margin: 3px 0; }
+  .doc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doc button { border: 0; background: none; color: var(--muted); }
+  .upload { display: inline-block; margin-top: 6px; font-size: 12.5px; color: var(--accent); cursor: pointer; }
+  .upload input { display: none; }
+  .navlink { display: block; margin: 0 12px 10px; font-size: 13px; color: var(--accent); text-decoration: none; }
   @media (max-width: 1000px) { aside.right { display: flex; } }
   @media (max-width: 1000px) and (min-width: 681px) {
     body { grid-template-columns: 200px 1fr; }
@@ -124,6 +136,7 @@
 <aside class="left">
   <div class="brand"><span class="dot on"></span><span>Sarvaikam</span></div>
   <button class="new" id="newchat">＋ New chat</button>
+  <a class="navlink" href="./history.html">🗂 History &amp; insights</a>
   <div id="chats"></div>
   <div class="gh"><a href="https://github.com/satrishabh/sarvaikam-assistant" target="_blank" rel="noopener">Source on GitHub</a> · runs 100% locally</div>
 </aside>
@@ -145,8 +158,11 @@
     <div id="memory" class="kv"></div>
     <h3>Tasks</h3>
     <pre id="tasks" class="kv"></pre>
+    <h3>Knowledge (RAG)</h3>
+    <div id="docs" class="kv"></div>
+    <label class="upload">＋ Upload documents<input type="file" id="upload" multiple accept=".txt,.md,.markdown,.csv,.json,.html,.log"></label>
     <h3>Privacy</h3>
-    <div class="kv">Everything is stored in this browser only. <button class="link" id="clear">Clear my data</button></div>
+    <div class="kv"><span id="dbmode"></span> Everything stays in this browser. Guardrails run on every message. <a href="./history.html">See history</a> · <button class="link" id="clear">Clear my data</button></div>
   </div>
 </aside>
 <script type="module" src="./app.js"></script>

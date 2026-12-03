@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test webapp/tools.test.mjs
+      - run: node --test webapp/tools.test.mjs webapp/hooks.test.mjs webapp/store.test.mjs
 
   deploy:
     needs: test
@@ -35,12 +35,13 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Stamp asset URLs with the commit (cache-busting)
+      - name: Stamp local script URLs with the commit (cache-busting)
         run: |
           V=${GITHUB_SHA::8}
-          sed -i "s#\./app\.js\"#./app.js?v=$V\"#" webapp/index.html
-          sed -i "s#\./tools\.js\"#./tools.js?v=$V\"#; s#\./worker\.js\"#./worker.js?v=$V\"#" webapp/app.js
-          grep -o "?v=$V" webapp/index.html webapp/app.js | sort | uniq -c
+          # "./x.js" and "./vendor/.../x.mjs" -> "...?v=<sha>" in every page and module
+          sed -i -E "s#\"(\./[A-Za-z0-9_./-]+\.m?js)\"#\"\1?v=$V\"#g" webapp/*.html webapp/*.js
+          rm -f webapp/*.test.mjs webapp/vendor/sqlite/node.mjs
+          grep -ho "\./[A-Za-z0-9_./-]*\.m\?js?v=$V" webapp/*.html webapp/*.js | sort | uniq -c
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
