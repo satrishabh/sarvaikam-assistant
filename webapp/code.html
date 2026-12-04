@@ -103,6 +103,10 @@
   .ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
   .brow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .styles { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+  .styles .chip { color: var(--ink); background: var(--panel); border: 1px solid var(--line); }
+  .styles .chip.on { background: var(--accent); color: #fff; border-color: transparent; }
+  .styles .chip.add { color: var(--accent); border-style: dashed; }
   .tcard { text-align: left; display: grid; gap: 2px; padding: 12px; border-radius: 12px; background: var(--panel); }
   .tcard:hover { border-color: var(--accent); } .tcard b { font-size: 14px; } .tcard span { font-size: 12px; color: var(--muted); }
   .gclose { position: absolute; top: 12px; right: 14px; }
@@ -169,6 +173,7 @@
   <p>Describe an app or page in plain words. The AI writes it into the editor and shows it running; then ask for changes like “add a dark mode”.</p>
   <textarea id="idea" placeholder="e.g. An expense tracker with categories, monthly totals and a pie chart"></textarea>
   <div class="ideas" id="ideas"></div>
+  <div class="styles" id="styles" role="radiogroup" aria-label="Design style"></div>
   <div class="brow"><button class="primary" id="gobuild">✨ Build it</button><span class="muted" id="buildnote"></span></div>
   <h3>Or start from a template (no AI or key needed)</h3>
   <div class="tgrid" id="tgrid"></div>

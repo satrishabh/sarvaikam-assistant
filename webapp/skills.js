@@ -33,7 +33,21 @@ export const BUILTIN = [
   { id: "performance", name: "Performance tuner", icon: "⚡", scope: "code", builtin: true,
     description: "Find and fix performance problems: complexity, unnecessary work, memory, I/O. Use when the user asks to optimize, speed up or make code faster or more efficient.",
     instructions: "Identify the hot spots and their Big-O cost. Prefer algorithmic wins over micro-optimizations. Keep behaviour identical, and keep code readable. State the expected improvement for each change." },
+  // Design styles for the app builder (scope "build"): picked as chips in ✨ Build, and kept for later changes to that app.
+  { id: "minimal", name: "Minimal", icon: "🌿", scope: "build", builtin: true,
+    description: "Design style: calm, minimal look with lots of white space, one accent colour and simple typography.",
+    instructions: "Visual style: minimal and calm.\n- Neutral background (#fafafa / #111 in dark mode), ONE accent colour (#2f855a), system-ui font, weights 400 and 600 only.\n- Generous white space (8px spacing scale), hairline 1px borders instead of shadows, 10px radius.\n- No gradients or decorative images; at most one emoji per section.\n- Short labels, sentence case." },
+  { id: "playful", name: "Playful", icon: "🎈", scope: "build", builtin: true,
+    description: "Design style: bright, friendly and fun with bold colours, big rounded shapes, emoji and small animations.",
+    instructions: "Visual style: playful and friendly.\n- Bright palette (coral #ff6b6b, sunny #ffd43b, teal #20c997, violet #845ef7) on a soft cream background; a darker version for dark mode.\n- Big rounded corners (18–24px), chunky buttons with a soft coloured shadow, emoji as icons.\n- Small, quick animations (hover lift, a pop when an item is added); respect prefers-reduced-motion.\n- Warm, encouraging microcopy and a cheerful empty state." },
+  { id: "business", name: "Business", icon: "💼", scope: "build", builtin: true,
+    description: "Design style: professional, sober business look: navy and grey, compact tables, clear numbers.",
+    instructions: "Visual style: professional business tool.\n- Navy (#1c3d6e) primary, slate greys, white cards; green/red only for good/bad numbers.\n- Compact layout: a top bar with the app name, KPI cards, then data in a table with sortable headers and right-aligned numbers (₹ with Indian digit grouping via toLocaleString('en-IN')).\n- 6px radius, subtle shadows, system font, tabular-nums for figures.\n- Formal, concise labels." },
+  { id: "bilingual", name: "Hindi + English", icon: "🇮🇳", scope: "build", builtin: true,
+    description: "Design style: labels in both Hindi and English, warm Indian colours, works well for Indian users.",
+    instructions: "Style: bilingual for Indian users.\n- Every heading, button and label shows Hindi (Devanagari) and English, e.g. जोड़ें · Add; add a toggle हिंदी / English / दोनों that remembers the choice in localStorage.\n- Warm palette: saffron #f08c00 with deep maroon accents, off-white background; good contrast in dark mode.\n- Font stack with Devanagari support: system-ui, 'Noto Sans Devanagari', 'Mangal', sans-serif; slightly larger line height.\n- Use ₹, Indian date format (DD/MM/YYYY) and Indian digit grouping." },
 ];
+export const SCOPES = ["both", "chat", "code", "build"];
 
 const STOP = new Set("a an and are as at be but by can do does for from how i if in into is it its me my of on or our please so that the their them then there these this to use user users was we what when where which who why will with you your asks ask wants want".split(" "));
 const GENERIC = new Set("code write explain make text answer answers give get help need new change file question questions".split(" "));
@@ -53,7 +67,8 @@ export function parseSkillMd(text) {
   const heading = body.match(/^#\s+(.+)$/m)?.[1].trim();
   const name = (heading || meta.name || body.split("\n")[0]).replace(/^#+\s*/, "").slice(0, 60) || "Imported skill";
   return { id: slug(meta.name || name), name, description: meta.description || "", icon: meta.icon || "🧩",
-    scope: ["chat", "code", "both"].includes(meta.scope) ? meta.scope : "both", instructions: body };
+    scope: SCOPES.includes(meta.scope) ? meta.scope : "both",
+    instructions: body.replace(/^#\s+[^\n]*\n+/, "").trim() || body };   // the title heading is the name, not an instruction
 }
 
 /** Export as SKILL.md (Claude Agent Skills compatible front matter). */

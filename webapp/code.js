@@ -212,7 +212,8 @@ async function ask(text, forced, extra = "") {
 Reply with: 1) one or two sentences saying what you changed, then 2) the COMPLETE updated file in ONE fenced \`\`\`${lang} block.
 Keep everything that should not change exactly as it is (same style, same names). Never invent APIs. If secrets appear as [... redacted], keep those placeholders.`
     : `You are Sarvaikam Code, an expert pair programmer. Answer the question about the user's code concisely and concretely, referring to line numbers. Use short code blocks only when they help.`;
-  const systemFull = system + skillPrompt(skill);
+  const look = mode === "edit" && skill?.scope !== "build" ? styleOf(f.name) : null;   // keep the app's design style
+  const systemFull = system + skillPrompt(skill) + skillPrompt(look);
   const user = `File: ${f.name} (${lang})\n\`\`\`${lang}\n${fileSafe.text}\n\`\`\`\n` +
     (selText ? `\nThe user selected lines ${view.state.doc.lineAt(s.from).number}–${view.state.doc.lineAt(s.to).number}:\n\`\`\`${lang}\n${selSafe.text}\n\`\`\`\n${mode === "edit" ? "Change only the selected part unless the instruction requires more, but still return the complete file.\n" : ""}` : "") +
     `\n${mode === "edit" ? "Instruction" : "Question"}: ${pre.value}${extra}`;
@@ -232,7 +233,7 @@ Keep everything that should not change exactly as it is (same style, same names)
     if (code != null && code !== full) body.append(diffView(full, code, pre.value));
     else if (mode === "edit") body.append(Object.assign(document.createElement("p"), { className: "muted", textContent: code == null ? "No code came back. Try rephrasing." : "No changes were needed." }));
     thread.push({ role: "user", content: `${mode === "edit" ? "Instruction" : "Question"} about ${f.name}: ${pre.value}` }, { role: "assistant", content: post.value.slice(0, 1500) });
-    box.querySelector(".meta").textContent += `${skill ? `🧩 ${skill.name}${pk.how === "auto" ? " (auto)" : ""} · ` : ""}${routeText(eng().lastRoute)} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+    box.querySelector(".meta").textContent += `${skill ? `🧩 ${skill.name}${pk.how === "auto" ? " (auto)" : ""} · ` : ""}${look ? `${look.icon} ${look.name} style · ` : ""}${routeText(eng().lastRoute)} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
     await log(text, post.value, eng().lastRoute);
   } catch (e) {
     body.innerHTML = md(`**Error:** ${e.message || e}`);
@@ -289,6 +290,10 @@ let lastError = "";
 // Apps in the preview can't touch this site's storage (the frame is sandboxed). They get their own
 // localStorage stand-in, saved here under a per-file key, so a to-do app remembers its items.
 const appKey = n => `sv.code.appdata:${n}`;
+// The design style each built app uses, so later changes keep its look: {fileName: skillId}
+const styleMap = () => { try { return JSON.parse(localStorage.getItem("sv.code.styles") || "{}"); } catch { return {}; } };
+const setStyleOf = (name, id) => { const m = styleMap(); id ? (m[name] = id) : delete m[name]; localStorage.setItem("sv.code.styles", JSON.stringify(m)); };
+const styleOf = name => { const id = styleMap()[name]; const s = id && skills.get(id); return s && s.enabled ? s : null; };
 let previewName = null;
 addEventListener("message", e => {
   if (!e.data?.sv || e.source !== $("#frame").contentWindow) return;
@@ -354,7 +359,7 @@ function renderFiles() {
 function deleteFile(name) {
   if (files.length === 1) return alert("Keep at least one file.");
   if (!confirm(`Delete ${name}?`)) return;
-  files = files.filter(f => f.name !== name); localStorage.removeItem(appKey(name)); versions.remove(name);
+  files = files.filter(f => f.name !== name); localStorage.removeItem(appKey(name)); versions.remove(name); setStyleOf(name, null);
   if (active === name) active = files[0].name;
   saveFiles(); openFile(active);
 }
@@ -367,6 +372,7 @@ function renameFile(old) {
   for (const h of files) if (h !== f && langFor(h.name) === "html") h.content = h.content.replace(re, `$1${name}$2`);
   const data = localStorage.getItem(appKey(old)); if (data) { localStorage.setItem(appKey(name), data); localStorage.removeItem(appKey(old)); }
   versions.rename(old, name);
+  const st = styleMap()[old]; if (st) { setStyleOf(name, st); setStyleOf(old, null); }
   if (active === old) active = name;
   saveFiles(); openFile(active);
 }
@@ -504,6 +510,8 @@ function commands() {
       { icon: "↗", label: "Open the preview in a new tab", run: popout },
       { icon: "🔗", label: "Share a link to this app", hint: "no sign-up, works on phones", run: share },
       { icon: "🎯", label: "Point at part of the page and change it", run: startPick },
+      ...buildStyles().map(st => ({ icon: st.icon, label: `Restyle ${t.name}: ${st.name}`, hint: styleOf(t.name)?.id === st.id ? "current style" : "design style", run: () => restyle(t, st) })),
+      { icon: "🎨", label: "Create your own design style (brand)…", run: brandStyle },
       { icon: "🧹", label: `Clear data saved by ${t.name}`, run: () => { localStorage.removeItem(appKey(t.name)); run({ quiet: true }); } },
     ] : []),
     { icon: "⌨️", label: "Keyboard shortcuts", run: shortcuts },
@@ -633,11 +641,38 @@ function openGallery() {
   }
   const c = ready() ? eng().candidates("code")[0] : null;
   $("#buildnote").textContent = c ? `Uses ${routeText({ provider: c, model: modelFor(c, keys.get(c), "code") })} · ⌘/Ctrl+Enter` : ready() ? "" : "Needs an API key (any provider). Templates work without one.";
+  renderStyles();
   $("#gallery").showModal(); $("#idea").focus();
+}
+const buildStyles = () => skills.enabled("build").filter(s => s.scope === "build");
+const chosenStyle = () => { const id = localStorage.getItem("sv.code.style"); return id ? buildStyles().find(s => s.id === id) || null : null; };
+function renderStyles() {
+  const cur = chosenStyle()?.id || "";
+  $("#styles").innerHTML = `<span>Style:</span>` + [{ id: "", icon: "✨", name: "Any" }, ...buildStyles()].map(s =>
+    `<button type="button" class="chip ${s.id === cur ? "on" : ""}" role="radio" aria-checked="${s.id === cur}" data-style="${esc(s.id)}" title="${esc(s.description || "Let the AI choose")}">${esc(s.icon)} ${esc(s.name)}</button>`).join("") +
+    `<button type="button" class="chip add" data-brand title="Your colours, fonts and tone, used for every build">＋ Your brand</button>`;
+}
+$("#styles").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.hasAttribute("data-brand")) return brandStyle();
+  b.dataset.style ? localStorage.setItem("sv.code.style", b.dataset.style) : localStorage.removeItem("sv.code.style");
+  renderStyles();
+};
+function brandStyle() {
+  openSkills({ scope: "build", changed: () => { if ($("#gallery").open) renderStyles(); },
+    draft: { name: "My brand", icon: "🎨", scope: "build",
+      description: "Design style: my brand's colours, fonts and tone of voice.",
+      instructions: "Visual style: my brand.\n- Primary colour: #______ ; accent: #______ ; background: #______\n- Font: system-ui (or name a font)\n- Corner radius: __px; buttons: solid / outline\n- Tone of voice: friendly / formal / …\n- Logo text: ______" } });
+}
+async function restyle(t, st) {
+  if (active !== t.name) openFile(t.name);
+  setStyleOf(t.name, st.id); showPanel("ai");
+  await ask(`Restyle this app in the "${st.name}" design style. Change only the look (CSS, colours, layout polish, labels as the style requires); keep every feature, the data and the localStorage keys working exactly as before.`, "edit");
 }
 $("#ideas").onclick = e => { const b = e.target.closest("button"); if (b) { $("#idea").value = b.textContent; $("#idea").focus(); } };
 $("#tgrid").onclick = e => { const b = e.target.closest("[data-t]"); if (b) useTemplate(TEMPLATES.find(t => t.id === b.dataset.t)); };
 $("#gobuild").onclick = () => build($("#idea").value);
+attachSlash($("#idea"), "build");
 $("#idea").onkeydown = e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) build($("#idea").value); };
 $("#gclose").onclick = () => $("#gallery").close();
 $("#gnew").onclick = () => { $("#gallery").close(); newFile(); };
@@ -659,8 +694,11 @@ async function build(desc) {
   if (busy) return;
   $("#gallery").close();
   if (!ready()) { showPanel("ai"); addMsg("ai", "Building an app needs an API key: any provider works, and the provider is detected from the key. Or start from a template (✨ Build → templates), which needs no key.").querySelector(".body").append(keyButton()); return; }
+  const pk = pickSkill(desc, buildStyles(), { auto: false });   // "/playful a habit tracker"
+  const look = pk.skill || chosenStyle();
+  if (pk.skill) desc = pk.text || "A simple, useful app";
   const pre = await hooks.run("pre_input", { value: desc });
-  addMsg("me", desc, "build");
+  addMsg("me", (look ? `${look.icon} ${look.name} · ` : "") + desc, "build");
   if (pre.blocked) { addMsg("ai", pre.reply || "I can't help with that."); return; }
   const name = uniqueName(appFileName(desc));
   files.push({ name, content: "" }); openFile(name); showPanel("code");
@@ -676,7 +714,7 @@ async function build(desc) {
   };
   try {
     const stream = await eng().chat.completions.create({ task: "code", max_tokens: 8192, temperature: 0.4, messages: [
-      { role: "system", content: BUILD_SYSTEM }, { role: "user", content: pre.value },
+      { role: "system", content: BUILD_SYSTEM + skillPrompt(look) }, { role: "user", content: pre.value },
     ] });
     for await (const c of stream) {
       raw += c.choices[0]?.delta?.content ?? "";
@@ -687,12 +725,13 @@ async function build(desc) {
     if (extractCode(raw) == null) throw new Error("No code came back. Try describing the app differently, or start from a template.");
     paint();
     versions.add(name, extractCode(raw), `✨ Built: ${desc.slice(0, 70)}`);
+    setStyleOf(name, look?.id);
     const post = await hooks.run("post_output", { value: raw.replace(/```[\s\S]*?(```|$)/g, "").trim(), userText: desc, toolsRun: [] });
     body.innerHTML = md(`${post.value || "Here it is."}\n\nBuilt **${name}** and it's running in the preview. Ask for changes below, or try:`);
     const chips = document.createElement("div"); chips.className = "ideas";
     for (const f of FOLLOWUPS) { const b = document.createElement("button"); b.className = "chip"; b.textContent = f; b.onclick = () => ask(f, "edit"); chips.append(b); }
     body.append(chips);
-    box.querySelector(".meta").textContent = `${routeText(eng().lastRoute)} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+    box.querySelector(".meta").textContent = `${look ? `${look.icon} ${look.name} style · ` : ""}${routeText(eng().lastRoute)} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
     thread.push({ role: "user", content: `Build: ${desc}` }, { role: "assistant", content: `Built ${name}.` });
     building = false; run();
     await log(`Build: ${desc}`, post.value, eng().lastRoute);

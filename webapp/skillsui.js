@@ -1,5 +1,5 @@
 // UI for skills: the "🧩 Skills" manager dialog and the "/" command suggestions in text boxes.
-import { makeSkillStore, parseSkillMd, toSkillMd, lintSkill, slug } from "./skills.js";
+import { makeSkillStore, parseSkillMd, toSkillMd, lintSkill, slug, SCOPES } from "./skills.js";
 import { esc } from "./md.js";
 
 export const skills = makeSkillStore();
@@ -28,7 +28,7 @@ dialog.skills::backdrop { background: #0006; }
 .skills textarea { min-height: 70px; resize: vertical; } .skills textarea.big { min-height: 200px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
 .skills .row { display: flex; gap: 8px; } .skills .row > * { flex: 1; }
 .skills .warn { color: #c92a2a; font-size: 12.5px; white-space: pre-line; }
-.slashpop { position: absolute; z-index: 40; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px #0002; padding: 4px; max-height: 260px; overflow: auto; min-width: 260px; }
+.slashpop { position: fixed; z-index: 40; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px #0002; padding: 4px; max-height: 260px; overflow: auto; min-width: 260px; }
 .slashpop div { padding: 6px 10px; border-radius: 7px; cursor: pointer; font-size: 13px; }
 .slashpop div.on, .slashpop div:hover { background: var(--soft, #eef1fb); }
 .slashpop small { color: var(--muted); margin-left: 6px; }`;
@@ -36,14 +36,16 @@ let styled = false;
 const style = () => { if (styled) return; const s = document.createElement("style"); s.textContent = CSS; document.head.append(s); styled = true; };
 
 let dlg = null, onChange = () => {};
-export function openSkills({ changed = () => {}, scope = null } = {}) {
+/** `draft`: open straight into the editor with a pre-filled new skill (e.g. "your brand" style). */
+export function openSkills({ changed = () => {}, scope = null, draft = null } = {}) {
   style(); onChange = changed;
   if (!dlg) { dlg = document.createElement("dialog"); dlg.className = "skills"; document.body.append(dlg); dlg.addEventListener("close", () => onChange()); }
-  list(scope); dlg.showModal();
+  draft ? edit(draft, scope) : list(scope); dlg.showModal();
 }
 
 function list(scope) {
-  const all = skills.all().filter(s => !scope || s.scope === "both" || s.scope === scope);
+  // The code editor also builds apps, so it lists design styles ("build") too.
+  const all = skills.all().filter(s => !scope || s.scope === "both" || s.scope === scope || (scope === "code" && s.scope === "build"));
   dlg.innerHTML = `<header><h2>🧩 Skills</h2><button class="primary" data-new>＋ New skill</button>
       <label class="btn">⇪ Import SKILL.md<input type="file" accept=".md,.markdown,.txt" multiple></label><button data-close>Done</button></header>
     <div class="body">
@@ -83,7 +85,7 @@ function edit(s, scope) {
     <div class="body"><form>
       <div class="row"><label>Name<input name="name" value="${esc(s.name)}" placeholder="e.g. Release notes" required></label>
         <label style="flex:.3">Icon<input name="icon" value="${esc(s.icon || "🧩")}" maxlength="4"></label>
-        <label style="flex:.6">Use in<select name="scope">${["both", "chat", "code"].map(o => `<option ${o === (s.scope || "both") ? "selected" : ""}>${o}</option>`).join("")}</select></label></div>
+        <label style="flex:.6">Use in<select name="scope">${SCOPES.map(o => `<option ${o === (s.scope || "both") ? "selected" : ""}>${o}</option>`).join("")}</select></label></div>
       <label>When to use it (Auto matches requests against this)<textarea name="description" placeholder="e.g. Write release notes from a list of commits. Use when the user asks for release notes or a changelog.">${esc(s.description)}</textarea></label>
       <label>Instructions (Markdown)<textarea name="instructions" class="big" placeholder="Step-by-step instructions, output format, examples…">${esc(s.instructions)}</textarea></label>
       <div class="warn"></div>
@@ -104,25 +106,27 @@ function edit(s, scope) {
 /** "/" suggestions in a textarea. Picking one inserts "/id ". */
 export function attachSlash(textarea, scope) {
   style();
-  const pop = document.createElement("div"); pop.className = "slashpop"; pop.hidden = true; document.body.append(pop);
+  const pop = document.createElement("div"); pop.className = "slashpop"; pop.hidden = true;
+  (textarea.closest("dialog") || document.body).append(pop);   // inside a modal dialog, or the top layer hides it
   let items = [], idx = 0;
   const hide = () => { pop.hidden = true; items = []; };
   const pick = s => { textarea.value = `/${s.id} `; hide(); textarea.focus(); textarea.dispatchEvent(new Event("input")); };
   const show = () => {
     const m = textarea.value.match(/^\/([a-z0-9-]*)$/i);
     if (!m) return hide();
-    items = skills.enabled(scope).filter(s => s.id.startsWith(m[1].toLowerCase()) || s.name.toLowerCase().includes(m[1].toLowerCase()));
+    items = skills.enabled(scope).filter(s => scope !== "build" || s.scope === "build").filter(s => s.id.startsWith(m[1].toLowerCase()) || s.name.toLowerCase().includes(m[1].toLowerCase()));
     if (!items.length) return hide();
     idx = Math.min(idx, items.length - 1);
     pop.innerHTML = items.map((s, i) => `<div class="${i === idx ? "on" : ""}" data-i="${i}">${esc(s.icon)} /${esc(s.id)}<small>${esc(s.name)}</small></div>`).join("");
     const r = textarea.getBoundingClientRect();
     pop.hidden = false;
-    pop.style.left = `${r.left + scrollX}px`;
-    pop.style.top = `${r.top + scrollY - pop.offsetHeight - 6}px`;
+    pop.style.left = `${r.left}px`;
+    const above = r.top - pop.offsetHeight - 6;
+    pop.style.top = `${above > 4 ? above : r.bottom + 6}px`;
   };
   pop.onmousedown = e => { const d = e.target.closest("[data-i]"); if (d) { e.preventDefault(); pick(items[+d.dataset.i]); } };
   textarea.addEventListener("input", () => { idx = 0; show(); });
-  textarea.addEventListener("blur", () => setTimeout(hide, 150));
+  textarea.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== textarea) hide(); }, 150));
   // Capture on the parent so Enter picks a suggestion instead of sending the message.
   textarea.parentElement.addEventListener("keydown", e => {
     if (pop.hidden || e.target !== textarea) return;

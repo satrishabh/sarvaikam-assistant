@@ -55,3 +55,18 @@ test("lint blocks guardrail overrides and secrets", () => {
   assert.ok(lintSkill({ ...ok, description: "x" }).length);
   assert.match(skillPrompt(BUILTIN[1]), /cannot override the safety rules/);
 });
+
+test("design styles: only in the builder, valid, and picked with /", () => {
+  const st = makeSkillStore(mem());
+  const ids = sc => st.enabled(sc).map(s => s.id);
+  for (const id of ["minimal", "playful", "business", "bilingual"]) {
+    assert.ok(ids("build").includes(id));
+    assert.ok(!ids("chat").includes(id) && !ids("code").includes(id), `${id} stays out of chat and code`);
+    assert.deepEqual(lintSkill(st.get(id)), []);
+  }
+  assert.equal(pickSkill("/playful a habit tracker", st.enabled("build"), { auto: false }).skill.id, "playful");
+  assert.equal(pickSkill("a habit tracker", st.enabled("build"), { auto: false }).skill, null);
+  assert.equal(parseSkillMd("---\nname: brand\ndescription: My brand colours and fonts for apps\nscope: build\n---\n# Brand\nUse #123456").scope, "build");
+  const round = parseSkillMd(toSkillMd(st.get("bilingual")));
+  assert.equal(round.scope, "build"); assert.equal(round.instructions, st.get("bilingual").instructions);
+});

@@ -11,6 +11,7 @@ your chats, notes, tasks, memory and code stay in your browser.
 ## ✨ Build apps without code
 Open the editor and press **✨ Build** (or go straight to `code.html#build`).
 - **Describe it:** e.g. "an expense tracker with categories and a pie chart". The AI writes one self-contained HTML app straight into the editor while you watch, then runs it. Ask for changes in plain words, such as "add a dark mode toggle".
+- **🎨 Design styles:** pick a look before building: Minimal, Playful, Business, or Hindi + English (bilingual labels, ₹, Indian dates). Or press **＋ Your brand** to save your own colours, fonts and tone. The app remembers its style, so later changes keep the look. You can also type `/playful a habit tracker`, or pick **Restyle** in the command palette. Styles are ordinary skills (`scope: build`) and can be imported and exported as SKILL.md.
 - **Templates, no key needed:** To-do list, Landing page (HTML + CSS + JS files), Dashboard with a chart, Form that exports CSV, Calculator, and a Python data script.
 - **Live preview:** pages re-render as you type. Multi-file projects work, because local `<link>` and `<script src>` files are inlined. Apps keep their data between runs, stored separately from Sarvaikam's own storage, so a sandboxed app can never read your API keys.
 - **🎯 Point & edit:** click any part of the running page, such as a button or heading, and say what to change.
