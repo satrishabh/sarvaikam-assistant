@@ -8,6 +8,14 @@
 No install, no sign-up, no server of ours: the page talks straight to the AI provider you choose, and
 your chats, notes, tasks, memory and code stay in your browser.
 
+## 🧠 Knowledge graph: one ontology for the assistant and your apps
+Sarvaikam keeps a typed model of your world: **object types** with fields (Person, Organization, Project, Task, Place, Event, Topic, plus your own, like Customer or Product), **objects**, and **links** between them ("Ravi manages Website revamp").
+- **The assistant fills it from your chats** (cloud models). After a reply, a quick extraction step saves durable facts you stated. API keys, card, Aadhaar and PAN numbers are stripped out. A note under the reply shows what was learned. Switch it off in ⚙ Settings → Knowledge graph.
+- **…and uses it to answer:** when you mention someone or something it knows, the facts and links go into the context ("🧠 2 known").
+- **🧠 Knowledge page** (`knowledge.html`): browse by type, search, sort, edit fields, add or remove links, see a graph view, import a spreadsheet as a new type, and import or export everything as JSON.
+- **Apps share the same data model:** in ✨ Build, pick **🧠 From my knowledge**, or press **Build an app from Customers** on the Knowledge page. You can also tick **Keep it in my knowledge graph** when attaching a spreadsheet. The app then reads and writes live records with `await sarvaikam.data.list("customer")`, `.save(type, {id?, name, …})`, `.remove(type, id)` and `.types()`. Several apps, and the assistant, see the same records.
+- **Safety:** an app asks once per type before it can use your data, because a sandboxed app can still reach the internet. Apps you build for a type are allowed automatically. Shared links never get access, and exported files have it switched off. Everything stays in your browser.
+
 ## 👤 Sarvaikam profile (optional sign-in)
 **👤 Sign in** (in the chat sidebar and the editor header) uses your profile at `profile.sarvaikam.com`, a Keycloak server in the `sarvaikam` realm. The browser signs in with OpenID Connect (authorization code with PKCE), so there's no client secret and no server. Tokens stay in this browser and refresh on their own. Chats, apps and API keys stay local whether or not you sign in. Settings are in [`webapp/auth.js`](webapp/auth.js).
 

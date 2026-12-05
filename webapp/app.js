@@ -1,6 +1,6 @@
 import { CreateWebWorkerMLCEngine, hasModelInCache, prebuiltAppConfig } from "https://esm.run/@mlc-ai/web-llm@0.2.89";
 import { makeTools, parseToolCalls, stripToolCalls, confirmAction, ACTION_TOOLS } from "./tools.js";
-import { Hooks, installGuardrails } from "./hooks.js";
+import { Hooks, installGuardrails, findSensitive } from "./hooks.js";
 import { openStore } from "./db-client.js";
 import { formatContext } from "./store.js";
 import { md, esc } from "./md.js";
@@ -9,6 +9,9 @@ import { keys, openKeys, keyCount, test as testKey } from "./keys.js";
 import { pickSkill, skillPrompt } from "./skills.js";
 import { skills, openSkills, attachSlash } from "./skillsui.js";
 import { mountAccount } from "./authui.js";
+import { makeOntology, EXTRACT_SYSTEM, parseExtraction, worthExtracting } from "./ontology.js";
+const onto = makeOntology();
+const learnOn = () => localStorage.getItem("sv.know.learn") !== "off";
 mountAccount(document.getElementById("account"), { align: "left" });
 
 // Families shown in the picker; the q4f16 / q4f32 build is chosen per device.
@@ -246,6 +249,12 @@ async function send(text) {
         if (context) box.dataset.rag = `📚 used ${r.docs.length} doc · ${r.memories.length} past · ${r.liked.length} liked`;
       }
     }
+    // ---- Knowledge graph: what the user told us before about the people/projects/places mentioned ----
+    const kctx = onto.contextFor(userText, { maxChars: small ? 500 : 1500 });
+    if (kctx) {
+      context = context ? `${context}\n\n${kctx}` : `[Context retrieved from the user's own data. Use it if relevant, ignore it otherwise.]\n${kctx}`;
+      box.dataset.rag = [box.dataset.rag, `🧠 ${kctx.split("\n").length - 1} known`].filter(Boolean).join(" · ");
+    }
     const notes = inCtx.notes.length ? `[Safety notes: ${inCtx.notes.join(" ")}]\n` : "";
     const promptFor = m => m === userMsg && (context || notes) ? `${notes}${context ? context + "\n\n[User message]\n" : ""}${m.content}` : m.content;
 
@@ -336,6 +345,7 @@ async function send(text) {
     Object.assign(final, { model: loadedModel, latency_ms: Math.round(performance.now() - tStart), tokens_per_s: tps ? Math.round(tps * 10) / 10 : null });
     delete final.toolsRun;
     if (final.content.trim()) { bubble.innerHTML = md(final.content); chat.messages.push(final); await persist(final); }
+    if (final.content.trim() && eng.kind === "cloud" && learnOn() && worthExtracting(safeText)) learn(eng, safeText, final.content, chat.id, parts);
   } catch (e) {
     console.error(e);
     if (!parts.contains(bubble)) bubble = newBubble(parts);
@@ -381,6 +391,32 @@ async function consentToDownload(bubble) {
   bubble.innerHTML = ""; bubble.classList.add("cursor");
   if (ok) localStorage.setItem("sv.download-ok", id);
   return ok;
+}
+
+/** After a reply: pull durable facts into the knowledge graph (background; never blocks the chat). */
+async function learn(eng, userText, answer, chatId, parts) {
+  try {
+    const stream = await eng.chat.completions.create({ task: "fast", max_tokens: 900, temperature: 0, messages: [
+      { role: "system", content: EXTRACT_SYSTEM },
+      { role: "user", content: `User: ${userText.slice(0, 3000)}\n\nAssistant: ${stripToolCalls(answer).slice(0, 1500)}` },
+    ] });
+    let raw = ""; for await (const c of stream) raw += c.choices[0]?.delta?.content ?? "";
+    const x = parseExtraction(raw); if (!x) return;
+    // No API keys, card, Aadhaar or PAN numbers in the graph (phone numbers are fine: it stays on this device).
+    const secret = v => findSensitive(String(v ?? "")).some(h => h.secret);
+    x.entities = x.entities.filter(e => e && !secret(e.name)).map(e => ({ ...e, props: Object.fromEntries(Object.entries(e.props || {}).filter(([, v]) => !secret(v))) }));
+    x.relations = x.relations.filter(r => r && !secret(r.from) && !secret(r.to));
+    const r = onto.applyExtraction(x, `chat:${chatId}`);
+    renderKnow();
+    if (r.objects || r.links) {
+      const s = parts.querySelector(".stats") || parts.appendChild(Object.assign(document.createElement("div"), { className: "stats" }));
+      const a = Object.assign(document.createElement("a"), { href: "./knowledge.html", textContent: `🧠 learned ${[r.objects && `${r.objects} new`, r.links && `${r.links} link${r.links > 1 ? "s" : ""}`].filter(Boolean).join(", ")}` });
+      s.append(s.textContent ? " · " : "", a);
+    }
+  } catch { /* learning is best-effort */ }
+}
+function renderKnow() {
+  const st = onto.stats(); $("#kstats") && ($("#kstats").textContent = `${st.objects} things, ${st.links} links`);
 }
 
 function finish(box, parts, final) {
@@ -460,6 +496,8 @@ async function renderDocs() {
   $("#docs").querySelectorAll("button").forEach(b => b.onclick = async () => { await store.deleteDocument(+b.dataset.id); renderDocs(); });
 }
 function renderSide() {
+  renderKnow();
+  if ($("#learn") && !$("#learn").onchange) { $("#learn").checked = learnOn(); $("#learn").onchange = e => localStorage.setItem("sv.know.learn", e.target.checked ? "on" : "off"); }
   const m = T.memories();
   $("#memory").innerHTML = m.length ? "<ol>" + m.map(x => `<li>${esc(x)}</li>`).join("") + "</ol>" : "Nothing yet. Tell me about yourself.";
   $("#tasks").textContent = T.listTasks();

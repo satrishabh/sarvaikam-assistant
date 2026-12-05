@@ -19,6 +19,9 @@ import { openStore } from "./db-client.js";
 import { pickSkill, skillPrompt } from "./skills.js";
 import { AI_SHIM, makeAiBridge, connectFrame } from "./aibridge.js";
 import { parseTable, dataBrief, dataScript, looksLikeSheet, hideData, restoreData, withData } from "./datautil.js";
+import { makeOntology, ontologyBrief } from "./ontology.js";
+import { makeDataBridge } from "./aibridge.js";
+const onto = makeOntology();
 import { skills, openSkills, attachSlash } from "./skillsui.js";
 import { mountAccount } from "./authui.js";
 mountAccount(document.getElementById("account"));
@@ -306,7 +309,7 @@ const setStyleOf = (name, id) => { const m = styleMap(); id ? (m[name] = id) : d
 const styleOf = name => { const id = styleMap()[name]; const s = id && skills.get(id); return s && s.enabled ? s : null; };
 let previewName = null;
 addEventListener("message", e => {
-  if (!e.data?.sv || e.source !== $("#frame").contentWindow || e.data.ai) return;
+  if (!e.data?.sv || e.source !== $("#frame").contentWindow || e.data.ai || e.data.data) return;
   if ("picked" in e.data) return onPicked(e.data.picked);
   if (e.data.store) {
     const v = e.data.store, json = JSON.stringify(v ?? {});
@@ -329,7 +332,20 @@ const aiBridge = makeAiBridge({
   check: async prompt => { const r = await hooks.run("pre_input", { value: prompt }); return r.blocked ? (r.reply || "A guardrail blocked this AI request.") : null; },
   onUse: () => out("log", `🤖 ${previewName || "The app"} asked the AI (${routeText({ provider: eng().candidates("chat")[0], model: modelFor(eng().candidates("chat")[0], keys.get(eng().candidates("chat")[0]), "chat") })})`),
 });
-connectFrame(() => $("#frame").contentWindow, aiBridge);
+// Apps can also use the knowledge graph (`sarvaikam.data`), after the user allows it once per app and type:
+// a sandboxed app can still reach the internet, so a remixed app must not read it silently.
+const dataPerm = () => { try { return JSON.parse(localStorage.getItem("sv.code.dataperm") || "{}"); } catch { return {}; } };
+const dataBridge = makeDataBridge({
+  onto, app: () => previewName || "app",
+  allow: async (t, app) => {
+    const p = dataPerm(); if (p[app]?.includes(t.id)) return true;
+    const ok = confirm(`Let ${app} read and change your ${t.plural} (${onto.objects(t.id).length}) in your knowledge graph?\n\nOnly allow apps you trust: an app could send what it reads to a website.`);
+    if (ok) { p[app] = [...new Set([...(p[app] || []), t.id])]; localStorage.setItem("sv.code.dataperm", JSON.stringify(p)); }
+    return ok;
+  },
+  onUse: ({ op, type }) => { if (op !== "list") out("log", `🧠 ${previewName} ${op === "save" ? "saved" : "removed"} a ${type.name.toLowerCase()} in your knowledge graph`); },
+});
+connectFrame(() => $("#frame").contentWindow, { ai: aiBridge, data: dataBridge });
 const versions = makeVersions();
 
 async function run({ quiet = false } = {}) {
@@ -734,17 +750,32 @@ $("#gallery").addEventListener("drop", e => {
 
 // 📊 Build from a spreadsheet: only column names and a few rows go to the AI; all rows go into the file.
 let table = null;                                         // {columns, rows, name}
-function setData(text, name) {
-  try { table = text == null ? null : { ...parseTable(text, name), name }; if (table) dataScript(table); }
+function setData(text, name, preset = null) {
+  try { table = preset ?? (text == null ? null : { ...parseTable(text, name), name }); if (table && !table.typeId) dataScript(table); }
   catch (e) { table = null; $("#gimgnote").textContent = `📊 ${e.message}`; }
-  $("#gdatab").hidden = !table;
-  if (table) {
+  $("#gdatab").hidden = !table; $("#gkeepl").hidden = !table || !!table.typeId;
+  if (table && !table.typeId) $("#gkeepas").value = name.replace(/\.\w+$/, "").replace(/[-_]+/g, " ").replace(/(ies)$/i, "y").replace(/s$/i, "").replace(/^pasted rows$/, "Record").slice(0, 30);
+  if (table?.typeId) { const t = onto.type(table.typeId);
+    $("#gdatab span").textContent = `🧠 ${t.plural} · ${table.rows.length} (live, shared with your other apps)`;
+    $("#gimgnote").textContent = "The app reads and saves these through sarvaikam.data. Only the field names and 5 samples go to the AI.";
+  } else if (table) {
     $("#gdatab span").textContent = `📊 ${name} · ${table.rows.length} rows × ${table.columns.length} columns`;
     $("#gimgnote").textContent = "Only the column names and 5 sample rows go to the AI. All rows are added to the app in your browser.";
     if (!$("#idea").value.trim()) $("#idea").placeholder = "Optional: e.g. a dashboard with monthly totals and a chart per category";
   }
 }
 $("#gdata").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (f) setData(await f.text(), f.name); };
+/** 🧠 Build on a type from the knowledge graph. */
+function setOntoType(tid) {
+  const t = onto.type(tid); if (!t) return;
+  setData(null, t.plural, { ...onto.table(tid), name: t.plural, typeId: tid });
+}
+$("#gonto").onclick = () => {
+  const counts = {}; for (const o of onto.objects()) counts[o.type] = (counts[o.type] || 0) + 1;
+  openPalette(q => onto.types().filter(t => !q || fuzzyScore(q, t.plural) >= 0).sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0))
+    .map(t => ({ icon: t.icon, label: t.plural, hint: `${counts[t.id] || 0} in your knowledge graph`, run: () => setOntoType(t.id) })),
+    { placeholder: "Build on which kind of thing? (People, Projects, Customers…)" });
+};
 $("#gdatax").onclick = () => { setData(null); $("#gimgnote").textContent = "or paste / drop a screenshot, sketch or spreadsheet rows"; };
 
 const SEE_SYSTEM = `You turn a picture of an app or web page into a precise build spec for a front-end developer who cannot see it.
@@ -801,7 +832,13 @@ async function build(desc) {
   if (img) { const i = document.createElement("img"); i.className = "shot"; i.src = img; i.alt = "Attached picture"; me.querySelector(".body").append(i); }
   if (pre.blocked) { addMsg("ai", pre.reply || "I can't help with that."); return; }
   const name = uniqueName(desc ? appFileName(desc) : tbl ? appFileName(tbl.name.replace(/\.\w+$/, "") + " app") : "from-picture.html");
-  const dataTag = tbl ? dataScript(tbl) : null;
+  // Spreadsheet + "keep it": rows go into the knowledge graph and the app uses them live, like 🧠 builds.
+  let live = tbl?.typeId ? onto.type(tbl.typeId) : null;
+  if (tbl && !live && $("#gkeep").checked && $("#gkeepas").value.trim()) {
+    try { live = onto.importTable(tbl, $("#gkeepas").value.trim(), "import").type; } catch (e) { addMsg("ai", `Couldn't add the rows to your knowledge graph: ${e.message}`); }
+  }
+  if (live) { const p = dataPerm(); p[name] = [...new Set([...(p[name] || []), live.id])]; localStorage.setItem("sv.code.dataperm", JSON.stringify(p)); }   // you built it for this data
+  const dataTag = tbl && !live ? dataScript(tbl) : null;
   files.push({ name, content: "" }); openFile(name); showPanel("code");
   busy = building = true; $("#send").disabled = true;
   const box = addMsg("ai", ""), body = box.querySelector(".body"); body.classList.add("cursor");
@@ -823,7 +860,8 @@ async function build(desc) {
     let request = seen
       ? `${desc ? pre.value : "Build the app shown in the user's picture."}\n\nThe user attached a picture. A colleague who can see it described it below. Recreate it faithfully as a working app: same layout, text and colours${look ? " (but follow the design style above where they conflict)" : ""}, with real behaviour behind every control.\n\n---\n${seen.spec}`
       : pre.value;
-    if (tbl) request += `\n\n${dataBrief(tbl, tbl.name)}`;
+    if (live) request += `\n\n${ontologyBrief(live, onto.table(live.id))}`;
+    else if (tbl) request += `\n\n${dataBrief(tbl, tbl.name)}`;
     const stream = await eng().chat.completions.create({ task: "code", max_tokens: 8192, temperature: 0.4, messages: [
       { role: "system", content: BUILD_SYSTEM + skillPrompt(look) }, { role: "user", content: request },
     ] });
@@ -876,4 +914,6 @@ try {
     run({ quiet: true }); history.replaceState(null, "", location.pathname);
   }
 } catch { /* nothing to import */ }
-if (!remixed && (location.hash === "#build" || firstVisit)) openGallery();
+const ontoHash = location.hash.match(/^#onto=([\w-]+)/);
+if (ontoHash) { history.replaceState(null, "", location.pathname); openGallery(); setOntoType(decodeURIComponent(ontoHash[1])); }
+else if (!remixed && (location.hash === "#build" || firstVisit)) openGallery();

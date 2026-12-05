@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeAiBridge, AI_SHIM, AI_LIMITS } from "./aibridge.js";
+import { makeAiBridge, makeDataBridge, AI_SHIM, AI_LIMITS } from "./aibridge.js";
+import { makeOntology } from "./ontology.js";
 
 const fakeEngine = (reply = "Hello", seen = []) => ({
   candidates: () => ["huggingface"],
@@ -54,7 +55,31 @@ test("only one request at a time per app", async () => {
 test("the shim is a closed script; off mode never posts", () => {
   const on = AI_SHIM(true), off = AI_SHIM(false);
   assert.match(on, /^<script>[\s\S]*<\/script>$/); assert.ok(!on.slice(8, -9).includes("</script"));
-  assert.match(on, /postMessage\(\{sv:1,ai:/);
-  assert.ok(!off.includes("postMessage({sv:1,ai:")); assert.match(off, /exported file/);
+  assert.match(on, /postMessage\(\{sv:1,\[kind\]/); assert.match(on, /data=Object\.freeze/);
+  assert.ok(!off.includes("postMessage({sv:1")); assert.match(off, /exported file/);
   new Function(on.slice(8, -9)); new Function(off.slice(8, -9));   // valid JavaScript
+});
+
+const mem = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+
+test("data bridge: types, list, save (create/update), remove, consent per type", async () => {
+  const onto = makeOntology(mem());
+  onto.upsert("person", { name: "Asha", props: { role: "designer" } });
+  let asked = [];
+  const b = makeDataBridge({ onto, app: () => "team.html", allow: async t => (asked.push(t.id), t.id !== "task") });
+  assert.ok((await b.handle({ op: "types" })).result.some(t => t.id === "person" && t.fields.some(f => f.name === "role")));
+  const list = (await b.handle({ op: "list", type: "People" })).result;
+  assert.equal(list[0].name, "Asha"); assert.equal(list[0].role, "designer"); assert.ok(list[0].id);
+  const made = (await b.handle({ op: "save", type: "person", row: { name: "Ravi", role: "manager" } })).result;
+  assert.equal(onto.find("person", "ravi").sources[0], "app:team.html");
+  const upd = (await b.handle({ op: "save", type: "person", row: { id: made.id, role: "director" } })).result;
+  assert.equal(upd.name, "Ravi"); assert.equal(upd.role, "director");
+  assert.match((await b.handle({ op: "save", type: "person", row: { role: "x" } })).error, /needs a name/);
+  assert.match((await b.handle({ op: "save", type: "project", row: { id: made.id, name: "X" } })).error, /different type/);
+  assert.equal((await b.handle({ op: "remove", type: "person", rid: made.id })).result, true);
+  assert.equal(onto.find("person", "ravi"), null);
+  assert.match((await b.handle({ op: "list", type: "task" })).error, /chose not/);
+  assert.match((await b.handle({ op: "list", type: "spaceship" })).error, /no "spaceship" type/);
+  assert.deepEqual(asked, ["person", "project", "task"], "asked once per type");
+  assert.match((await b.handle({ op: "save", type: "person", row: { name: "Big", note: "x".repeat(20001) } })).error, /too big/);
 });
