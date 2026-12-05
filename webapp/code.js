@@ -18,6 +18,7 @@ import { Hooks, installGuardrails, findSensitive, redact } from "./hooks.js";
 import { openStore } from "./db-client.js";
 import { pickSkill, skillPrompt } from "./skills.js";
 import { AI_SHIM, makeAiBridge, connectFrame } from "./aibridge.js";
+import { parseTable, dataBrief, dataScript, looksLikeSheet, hideData, restoreData, withData } from "./datautil.js";
 import { skills, openSkills, attachSlash } from "./skillsui.js";
 import { mountAccount } from "./authui.js";
 mountAccount(document.getElementById("account"));
@@ -53,7 +54,12 @@ fizzbuzz(15)
 let files = JSON.parse(localStorage.getItem("sv.code.files") || "null") || SAMPLE;
 let active = localStorage.getItem("sv.code.active") || files[0].name;
 if (!files.some(f => f.name === active)) active = files[0].name;
-const saveFiles = () => { localStorage.setItem("sv.code.files", JSON.stringify(files)); localStorage.setItem("sv.code.active", active); };
+const saveFiles = () => {
+  try { localStorage.setItem("sv.code.files", JSON.stringify(files)); localStorage.setItem("sv.code.active", active); if ($("#saved")) delete $("#saved").dataset.full; }
+  catch { const s = $("#saved"); if (s) { s.textContent = "⚠️ Browser storage is full: download your files (⇩) and delete big ones"; s.dataset.full = "1"; } }
+};
+// Versions keep the app without a spreadsheet's rows (so big data apps still get versions); restoring puts today's rows back.
+const saveVersion = (name, content, label) => versions.add(name, hideData(content).text, label);
 const cur = () => files.find(f => f.name === active);
 
 // ---------------- guardrails + history ----------------
@@ -114,7 +120,7 @@ const onUpdate = EditorView.updateListener.of(u => {
   }
   if (u.selectionSet) renderSelInfo();
   if (u.selectionSet || u.docChanged) renderStatus();
-  if (u.docChanged) { $("#saved").textContent = "✓ Saved in this browser"; scheduleLive(); }
+  if (u.docChanged) { if (!$("#saved").dataset.full) $("#saved").textContent = "✓ Saved in this browser"; scheduleLive(); }
   if (u.selectionSet || u.focusChanged || u.geometryChanged || u.viewportChanged) requestAnimationFrame(placeSelTools);
 });
 
@@ -206,9 +212,10 @@ async function ask(text, forced, extra = "") {
   if (pre.blocked) { addMsg("ai", pre.reply || "I can't help with that."); return; }
   busy = true; $("#send").disabled = true;
   const f = cur(), full = view.state.doc.toString();
-  if (full.length > MAX_FILE) { busy = false; $("#send").disabled = false; addMsg("ai", `This file is ${Math.round(full.length / 1000)} KB; the assistant handles files up to ${MAX_FILE / 1000} KB. Select a part of it instead.`); return; }
+  const hidden = hideData(full);                          // a spreadsheet's rows stay out of the request
+  if (hidden.text.length > MAX_FILE) { busy = false; $("#send").disabled = false; addMsg("ai", `This file is ${Math.round(hidden.text.length / 1000)} KB; the assistant handles files up to ${MAX_FILE / 1000} KB. Select a part of it instead.`); return; }
   const s = view.state.selection.main, selText = s.empty ? "" : view.state.sliceDoc(s.from, s.to);
-  const fileSafe = safe(full), selSafe = safe(selText);
+  const fileSafe = safe(hidden.text), selSafe = safe(selText);
   const lang = langFor(f.name);
   const system = mode === "edit"
     ? `You are Sarvaikam Code, an expert pair programmer (like Codex). The user wants a change to their file.
@@ -231,7 +238,7 @@ Keep everything that should not change exactly as it is (same style, same names)
     for await (const c of stream) { raw += c.choices[0]?.delta?.content ?? ""; body.innerHTML = md(mode === "edit" ? streamingView(raw) : raw); scrollAi(); }
     raw = raw.replace(/<think>[\s\S]*?<\/think>/g, "");
     const post = await hooks.run("post_output", { value: mode === "edit" ? raw.replace(/```[\s\S]*?(```|$)/g, "") : raw, userText: text, toolsRun: [] });
-    const code = mode === "edit" ? extractCode(raw) : null;
+    const code = mode === "edit" ? restoreData(extractCode(raw), hidden.tag) : null;
     body.innerHTML = md(mode === "edit" ? post.value.trim() || "Here is the change:" : post.value);
     if (code != null && code !== full) body.append(diffView(full, code, pre.value));
     else if (mode === "edit") body.append(Object.assign(document.createElement("p"), { className: "muted", textContent: code == null ? "No code came back. Try rephrasing." : "No changes were needed." }));
@@ -255,7 +262,7 @@ function diffView(before, after, label = "AI change") {
   wrap.querySelector(".apply").onclick = () => {
     if (active !== name) openFile(name);
     if (view.state.doc.toString() !== before && !confirm("The file changed since this suggestion. Apply anyway?")) return;
-    versions.add(name, view.state.doc.toString(), `Before “${label.split("\n")[0].slice(0, 70)}”`);
+    saveVersion(name, view.state.doc.toString(), `Before “${label.split("\n")[0].slice(0, 70)}”`);
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: after }, userEvent: "input.ai" });
     wrap.querySelector(".dhead span:last-child").innerHTML = `<span class="muted">Applied ✓ (Ctrl/⌘+Z to undo)</span>`;
     view.focus();
@@ -628,8 +635,10 @@ function showVersions(name = active) {
 function restoreVersion(name, v) {
   if (active !== name) openFile(name);
   showPanel("code");
-  versions.add(name, view.state.doc.toString(), "Before restoring a version");
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: v.content }, userEvent: "input.ai" });
+  const now = view.state.doc.toString();
+  saveVersion(name, now, "Before restoring a version");
+  const content = restoreData(v.content, hideData(now).tag);
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content }, userEvent: "input.ai" });
   $("#saved").textContent = `🕘 Restored “${v.label.slice(0, 40)}” (${ago(v.t)}) · ⌘Z undoes`;
 }
 $("#vers").onclick = () => showVersions();
@@ -707,10 +716,36 @@ async function setPicture(file) {
 }
 $("#gimg").onchange = e => { setPicture(e.target.files[0]); e.target.value = ""; };
 $("#gimgx").onclick = () => setPicture(null);
-$("#idea").addEventListener("paste", e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith("image/")); if (f) { e.preventDefault(); setPicture(f); } });
-$("#gallery").addEventListener("dragover", e => { if ([...e.dataTransfer.items].some(i => i.type.startsWith("image/"))) { e.preventDefault(); $("#gallery").classList.add("drop"); } });
+$("#idea").addEventListener("paste", e => {
+  const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith("image/"));
+  if (f) { e.preventDefault(); return setPicture(f); }
+  const t = e.clipboardData?.getData("text/plain") || "";
+  if (looksLikeSheet(t)) { e.preventDefault(); setData(t, "pasted rows"); }
+});
+$("#gallery").addEventListener("dragover", e => { if ([...e.dataTransfer.items].some(i => i.kind === "file")) { e.preventDefault(); $("#gallery").classList.add("drop"); } });
 $("#gallery").addEventListener("dragleave", e => { if (e.target === $("#gallery")) $("#gallery").classList.remove("drop"); });
-$("#gallery").addEventListener("drop", e => { $("#gallery").classList.remove("drop"); const f = [...e.dataTransfer.files].find(f => f.type.startsWith("image/")); if (f) { e.preventDefault(); setPicture(f); } });
+$("#gallery").addEventListener("drop", e => {
+  $("#gallery").classList.remove("drop");
+  const fs = [...e.dataTransfer.files], img = fs.find(f => f.type.startsWith("image/")), sheet = fs.find(f => /\.(csv|tsv|txt|json)$/i.test(f.name));
+  if (img || sheet) e.preventDefault();
+  if (img) setPicture(img);
+  if (sheet) sheet.text().then(t => setData(t, sheet.name));
+});
+
+// 📊 Build from a spreadsheet: only column names and a few rows go to the AI; all rows go into the file.
+let table = null;                                         // {columns, rows, name}
+function setData(text, name) {
+  try { table = text == null ? null : { ...parseTable(text, name), name }; if (table) dataScript(table); }
+  catch (e) { table = null; $("#gimgnote").textContent = `📊 ${e.message}`; }
+  $("#gdatab").hidden = !table;
+  if (table) {
+    $("#gdatab span").textContent = `📊 ${name} · ${table.rows.length} rows × ${table.columns.length} columns`;
+    $("#gimgnote").textContent = "Only the column names and 5 sample rows go to the AI. All rows are added to the app in your browser.";
+    if (!$("#idea").value.trim()) $("#idea").placeholder = "Optional: e.g. a dashboard with monthly totals and a chart per category";
+  }
+}
+$("#gdata").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (f) setData(await f.text(), f.name); };
+$("#gdatax").onclick = () => { setData(null); $("#gimgnote").textContent = "or paste / drop a screenshot, sketch or spreadsheet rows"; };
 
 const SEE_SYSTEM = `You turn a picture of an app or web page into a precise build spec for a front-end developer who cannot see it.
 The picture may be a screenshot, a design mock-up, a hand-drawn sketch or a photo of a paper form.
@@ -752,26 +787,29 @@ async function useTemplate(t) {
 
 async function build(desc) {
   desc = String(desc).trim();
-  const img = picture;
-  if (!desc && !img) return $("#idea").focus();
+  const img = picture, tbl = table;
+  if (!desc && !img && !tbl) return $("#idea").focus();
   if (busy) return;
   $("#gallery").close();
   if (!ready()) { showPanel("ai"); addMsg("ai", "Building an app needs an API key: any provider works, and the provider is detected from the key. Or start from a template (✨ Build → templates), which needs no key.").querySelector(".body").append(keyButton()); return; }
   const pk = pickSkill(desc, buildStyles(), { auto: false });   // "/playful a habit tracker"
   const look = pk.skill || chosenStyle();
   if (pk.skill) desc = pk.text || "A simple, useful app";
-  const pre = await hooks.run("pre_input", { value: desc || "Build the app in this picture." });
-  const me = addMsg("me", (look ? `${look.icon} ${look.name} · ` : "") + (desc || "Build the app in this picture."), "build");
+  const fallback = img ? "Build the app in this picture." : "Build a useful app for this data: a searchable, sortable table with totals, plus a chart.";
+  const pre = await hooks.run("pre_input", { value: desc || fallback });
+  const me = addMsg("me", (look ? `${look.icon} ${look.name} · ` : "") + (desc || fallback) + (tbl ? `\n📊 ${tbl.name} (${tbl.rows.length} rows × ${tbl.columns.length} columns)` : ""), "build");
   if (img) { const i = document.createElement("img"); i.className = "shot"; i.src = img; i.alt = "Attached picture"; me.querySelector(".body").append(i); }
   if (pre.blocked) { addMsg("ai", pre.reply || "I can't help with that."); return; }
-  const name = uniqueName(desc ? appFileName(desc) : "from-picture.html");
+  const name = uniqueName(desc ? appFileName(desc) : tbl ? appFileName(tbl.name.replace(/\.\w+$/, "") + " app") : "from-picture.html");
+  const dataTag = tbl ? dataScript(tbl) : null;
   files.push({ name, content: "" }); openFile(name); showPanel("code");
   busy = building = true; $("#send").disabled = true;
   const box = addMsg("ai", ""), body = box.querySelector(".body"); body.classList.add("cursor");
   const t0 = performance.now();
   let raw = "", lastPaint = 0;
-  const paint = () => {
-    const code = extractCode(raw); if (code == null) return;
+  const paint = (final = false) => {
+    let code = extractCode(raw); if (code == null) return;
+    if (final && dataTag) code = withData(code, dataTag);                  // the user's rows, added here (never sent to the AI)
     const f = files.find(x => x.name === name); if (!f) return;
     if (active === name) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: code }, selection: { anchor: code.length }, scrollIntoView: true, userEvent: "input.ai" });
     else { f.content = code; saveFiles(); }
@@ -782,9 +820,10 @@ async function build(desc) {
       seen = await readPicture(img, desc ? pre.value : "", body);
       specEl = `<details class="spec"><summary>📷 What the AI saw${seen.route ? ` (${esc(routeText(seen.route))})` : ""}</summary>${md(seen.spec)}</details>`;
     }
-    const request = seen
+    let request = seen
       ? `${desc ? pre.value : "Build the app shown in the user's picture."}\n\nThe user attached a picture. A colleague who can see it described it below. Recreate it faithfully as a working app: same layout, text and colours${look ? " (but follow the design style above where they conflict)" : ""}, with real behaviour behind every control.\n\n---\n${seen.spec}`
       : pre.value;
+    if (tbl) request += `\n\n${dataBrief(tbl, tbl.name)}`;
     const stream = await eng().chat.completions.create({ task: "code", max_tokens: 8192, temperature: 0.4, messages: [
       { role: "system", content: BUILD_SYSTEM + skillPrompt(look) }, { role: "user", content: request },
     ] });
@@ -795,8 +834,9 @@ async function build(desc) {
     }
     raw = raw.replace(/<think>[\s\S]*?<\/think>/g, "");
     if (extractCode(raw) == null) throw new Error("No code came back. Try describing the app differently, or start from a template.");
-    paint();
-    versions.add(name, extractCode(raw), `✨ Built: ${(desc || "from a picture").slice(0, 70)}`);
+    paint(true);
+    saveVersion(name, files.find(x => x.name === name)?.content ?? extractCode(raw), `✨ Built: ${(desc || (tbl ? `from ${tbl.name}` : "from a picture")).slice(0, 70)}`);
+    if (tbl && table === tbl) setData(null);
     setStyleOf(name, look?.id);
     const post = await hooks.run("post_output", { value: raw.replace(/```[\s\S]*?(```|$)/g, "").trim(), userText: desc, toolsRun: [] });
     body.innerHTML = specEl + md(`${post.value || "Here it is."}\n\nBuilt **${name}** and it's running in the preview. Ask for changes below, or try:`);

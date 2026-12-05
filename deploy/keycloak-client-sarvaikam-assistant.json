@@ -1,0 +1,21 @@
+{
+  "clientId": "sarvaikam-assistant",
+  "name": "Sarvaikam assistant (web app)",
+  "description": "Sign-in for https://satrishabh.github.io/sarvaikam-assistant/ (OIDC authorization code + PKCE, public client).",
+  "protocol": "openid-connect",
+  "enabled": true,
+  "publicClient": true,
+  "standardFlowEnabled": true,
+  "implicitFlowEnabled": false,
+  "directAccessGrantsEnabled": false,
+  "serviceAccountsEnabled": false,
+  "frontchannelLogout": true,
+  "rootUrl": "https://satrishabh.github.io/sarvaikam-assistant/",
+  "baseUrl": "https://satrishabh.github.io/sarvaikam-assistant/",
+  "redirectUris": ["https://satrishabh.github.io/sarvaikam-assistant/*"],
+  "webOrigins": ["https://satrishabh.github.io"],
+  "attributes": {
+    "pkce.code.challenge.method": "S256",
+    "post.logout.redirect.uris": "https://satrishabh.github.io/sarvaikam-assistant/*"
+  }
+}

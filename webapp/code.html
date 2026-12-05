@@ -106,6 +106,8 @@
   .pic { display: flex; gap: 8px; align-items: center; margin: 8px 0 0; font-size: 12px; flex-wrap: wrap; }
   #gthumb { position: relative; display: inline-flex; } #gthumb img { height: 56px; max-width: 120px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
   #gthumb button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 1; }
+  .databadge { display: inline-flex; gap: 6px; align-items: center; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--soft); color: var(--accent); font-size: 12px; }
+  .databadge button { width: 20px; height: 20px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 1; }
   .gallery.drop { outline: 3px dashed var(--accent); outline-offset: -8px; }
   .m .shot { display: block; max-width: 180px; max-height: 140px; border-radius: 8px; margin-top: 6px; }
   .m details.spec { margin: 6px 0; font-size: 12.5px; } .m details.spec summary { cursor: pointer; color: var(--muted); }
@@ -181,7 +183,9 @@
   <textarea id="idea" placeholder="e.g. An expense tracker with categories, monthly totals and a pie chart"></textarea>
   <div class="pic"><label class="chip" title="A screenshot, a hand-drawn sketch, or a photo of a paper form">📷 From a picture<input type="file" id="gimg" accept="image/*" hidden></label>
     <span id="gthumb" hidden><img alt="Attached picture"><button type="button" id="gimgx" aria-label="Remove picture">✕</button></span>
-    <span class="muted" id="gimgnote">or paste / drop a screenshot or sketch</span></div>
+    <label class="chip" title="CSV, TSV or JSON. Or paste rows copied from Excel or Google Sheets into the box above.">📊 From a spreadsheet<input type="file" id="gdata" accept=".csv,.tsv,.txt,.json,text/csv,text/tab-separated-values,application/json" hidden></label>
+    <span id="gdatab" class="databadge" hidden><span></span><button type="button" id="gdatax" aria-label="Remove data">✕</button></span>
+    <span class="muted" id="gimgnote">or paste / drop a screenshot, sketch or spreadsheet rows</span></div>
   <div class="ideas" id="ideas"></div>
   <div class="styles" id="styles" role="radiogroup" aria-label="Design style"></div>
   <div class="brow"><button class="primary" id="gobuild">✨ Build it</button><span class="muted" id="buildnote"></span></div>
