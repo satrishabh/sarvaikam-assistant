@@ -103,7 +103,7 @@
   .ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
   .brow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-  .pic { display: flex; gap: 8px; align-items: center; margin: 8px 0 0; font-size: 12px; flex-wrap: wrap; }
+  .attach { display: flex; gap: 8px; align-items: center; margin: 8px 0 0; font-size: 12px; flex-wrap: wrap; }
   #gthumb { position: relative; display: inline-flex; } #gthumb img { height: 56px; max-width: 120px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
   #gthumb button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 1; }
   .databadge { display: inline-flex; gap: 6px; align-items: center; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--soft); color: var(--accent); font-size: 12px; }
@@ -181,7 +181,7 @@
   <h2>✨ Build something</h2>
   <p>Describe an app or page in plain words. The AI writes it into the editor and shows it running; then ask for changes like “add a dark mode”.</p>
   <textarea id="idea" placeholder="e.g. An expense tracker with categories, monthly totals and a pie chart"></textarea>
-  <div class="pic"><label class="chip" title="A screenshot, a hand-drawn sketch, or a photo of a paper form">📷 From a picture<input type="file" id="gimg" accept="image/*" hidden></label>
+  <div class="attach"><label class="chip" title="A screenshot, a hand-drawn sketch, or a photo of a paper form">📷 From a picture<input type="file" id="gimg" accept="image/*" hidden></label>
     <span id="gthumb" hidden><img alt="Attached picture"><button type="button" id="gimgx" aria-label="Remove picture">✕</button></span>
     <label class="chip" title="CSV, TSV or JSON. Or paste rows copied from Excel or Google Sheets into the box above.">📊 From a spreadsheet<input type="file" id="gdata" accept=".csv,.tsv,.txt,.json,text/csv,text/tab-separated-values,application/json" hidden></label>
     <span id="gdatab" class="databadge" hidden><span></span><button type="button" id="gdatax" aria-label="Remove data">✕</button></span>
