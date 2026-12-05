@@ -29,6 +29,18 @@ const clean = v => typeof v === "number" || typeof v === "boolean" ? v : String(
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const words = s => norm(s).split(" ").filter(w => w.length > 1);
 
+/** At most one insertion, deletion or substitution apart. */
+function near(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, diff = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++diff > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return diff + (a.length - i) + (b.length - j) <= 1;
+}
+
 export function makeOntology(ls = globalThis.localStorage, { now = () => Date.now(), id = uid } = {}) {
   const KEY = "sv.onto";
   const read = () => {
@@ -192,6 +204,48 @@ export function makeOntology(ls = globalThis.localStorage, { now = () => Date.no
         try { upsertIn(v, t.id, { name: String(nm), props }, source); n++; } catch (e) { if (/full/.test(e.message)) break; }
       }
       write(v); return { type: t, count: n };
+    },
+    /**
+     * Fold `dropId` into `keepId` (same type): keep's values win, drop's fill the gaps; drop's name and
+     * aliases become aliases (so later chats land on the kept one); links move over, without duplicates.
+     */
+    merge(keepId, dropId) {
+      const v = read(), k = v.objects[keepId], d = v.objects[dropId];
+      if (!k || !d || k === d) throw new Error("Pick two different things to merge.");
+      if (k.type !== d.type) throw new Error("Only things of the same type can be merged.");
+      for (const [key, val] of Object.entries(d.props)) if (!Object.keys(k.props).some(x => norm(x) === norm(key))) k.props[key] = val;
+      for (const a of [d.name, ...(d.aliases || [])]) if (norm(a) !== norm(k.name) && !(k.aliases ||= []).some(x => norm(x) === norm(a))) k.aliases.push(a);
+      k.sources = [...new Set([...k.sources, ...d.sources])].slice(-20);
+      k.created = Math.min(k.created, d.created); k.updated = now();
+      const moved = v.links.filter(l => l.from === dropId || l.to === dropId);
+      v.links = v.links.filter(l => l.from !== dropId && l.to !== dropId);
+      delete v.objects[dropId];
+      for (const l of moved) { const nl = linkIn(v, l.from === dropId ? keepId : l.from, l.rel, l.to === dropId ? keepId : l.to); if (nl) nl.sources = [...new Set([...nl.sources, ...l.sources])].slice(-10); }
+      write(v); return k;
+    },
+    /**
+     * Likely duplicates within a type: same name apart from spacing/punctuation, one name being the
+     * start of the other ("Asha" / "Asha Rao"), or a one-letter typo in a name of 7+ letters (so Kiran and Karan stay apart).
+     * Returns [{a, b, why}] (a = the one with more detail), at most `limit`.
+     */
+    duplicates({ type = null, of = null, limit = 50 } = {}) {
+      const v = read(), all = Object.values(v.objects).filter(o => (!type || o.type === type) && (!of || o.type === v.objects[of]?.type));
+      const names = o => [o.name, ...(o.aliases || [])].map(norm).filter(Boolean);
+      const weight = o => Object.keys(o.props).length + v.links.filter(l => l.from === o.id || l.to === o.id).length;
+      const out = [];
+      for (let i = 0; i < all.length && out.length < limit; i++) for (let j = i + 1; j < all.length && out.length < limit; j++) {
+        const x = all[i], y = all[j]; if (x.type !== y.type || (of && x.id !== of && y.id !== of)) continue;
+        let why = null;
+        for (const p of names(x)) for (const q of names(y)) {
+          if (why) break;
+          const [s, l] = p.length <= q.length ? [p, q] : [q, p];
+          if (p.replace(/ /g, "") === q.replace(/ /g, "")) why = "same name";
+          else if (s.length >= 3 && l.startsWith(s + " ")) why = "one name starts the other";
+          else if (s.length >= 7 && l.length - s.length <= 1 && near(s, l)) why = "one letter apart";
+        }
+        if (why) out.push(weight(x) >= weight(y) ? { a: x, b: y, why } : { a: y, b: x, why });
+      }
+      return out;
     },
     stats() { const v = read(); return { types: Object.keys(v.types).length, objects: Object.keys(v.objects).length, links: v.links.length }; },
     export: () => JSON.stringify(read(), null, 1),

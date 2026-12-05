@@ -101,3 +101,29 @@ test("new types get a fitting icon and plural", () => {
   const c = o.defineType({ name: "Company" }); assert.equal(c.plural, "Companies"); assert.equal(c.icon, "🔷");
   assert.equal(o.defineType({ name: "Survey" }).plural, "Surveys");
 });
+
+test("merge folds a duplicate in: props fill gaps, aliases, links move without duplicates", () => {
+  const o = makeOntology(mem());
+  const a = o.upsert("person", { name: "Asha Rao", props: { role: "designer" } }, "chat:1");
+  const b = o.upsert("person", { name: "Asha", props: { role: "intern", phone: "98200" } }, "chat:2");
+  const w = o.upsert("project", { name: "Website" }), x = o.upsert("project", { name: "App" });
+  o.link(a.id, "works_on", w.id); o.link(b.id, "works_on", w.id); o.link(b.id, "leads", x.id); o.link(x.id, "owned_by", b.id);
+  const k = o.merge(a.id, b.id);
+  assert.deepEqual(k.props, { role: "designer", phone: "98200" });
+  assert.deepEqual(k.aliases, ["Asha"]); assert.deepEqual(k.sources, ["chat:1", "chat:2"]);
+  assert.equal(o.get(b.id), null); assert.equal(o.find("person", "asha").id, a.id, "later mentions land on the kept one");
+  assert.deepEqual(o.neighbours(a.id).map(n => `${n.dir}:${n.rel}:${n.obj.name}`).sort(), ["in:owned_by:App", "out:leads:App", "out:works_on:Website"]);
+  assert.throws(() => o.merge(a.id, w.id), /same type/); assert.throws(() => o.merge(a.id, a.id), /different/);
+});
+
+test("duplicates: same name, name prefix, one-letter typo; not different people", () => {
+  const o = makeOntology(mem());
+  const ar = o.upsert("person", { name: "Asha Rao", props: { role: "designer" } });
+  o.upsert("person", { name: "Asha" }); o.upsert("person", { name: "Ravi Kumar" }); o.upsert("person", { name: "Ravi Kumarr" });
+  o.upsert("person", { name: "Kiran" }); o.upsert("person", { name: "Karan" }); o.upsert("person", { name: "MehtaSons" });
+  o.upsert("person", { name: "Mehta Sons" }); o.upsert("project", { name: "Asha" });
+  const d = o.duplicates().map(p => `${p.a.name}|${p.b.name}|${p.why}`).sort();
+  assert.deepEqual(d, ["Asha Rao|Asha|one name starts the other", "MehtaSons|Mehta Sons|same name", "Ravi Kumar|Ravi Kumarr|one letter apart"].sort());
+  assert.equal(o.duplicates({ of: ar.id }).length, 1);
+  assert.equal(o.duplicates({ type: "project" }).length, 0);
+});

@@ -45,6 +45,11 @@
   svg text { font-size: 11px; fill: var(--ink); pointer-events: none; } svg line { stroke: var(--line); stroke-width: 1.5; }
   svg circle { cursor: pointer; stroke: var(--panel); stroke-width: 2; } svg circle.on { stroke: var(--ink); stroke-width: 3; }
   .note { font-size: 12px; color: var(--muted); }
+  .dup { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; display: grid; gap: 6px; }
+  .dup .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button.ghost { border-color: transparent; color: var(--muted); }
+  .lk button[data-merge] { margin-left: auto; } .lk button[data-merge] + button { margin-left: 0; }
+  details.mergewith { margin-top: 12px; font-size: 12px; color: var(--muted); } details.mergewith summary { cursor: pointer; }
   @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 6px; } nav button { width: auto; gap: 6px; } aside { border-left: 0; border-top: 1px solid var(--line); } svg { height: 60vh; } }
 </style>
 </head>

@@ -7,6 +7,20 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let typeId = null, selected = null, mode = "table", sortBy = null, sortDir = 1;
 
+// Pairs the user said are different stay dismissed.
+const NOTDUP = "sv.onto.notdup";
+const pairKey = (x, y) => [x, y].sort().join("|");
+const notDup = () => { try { return new Set(JSON.parse(localStorage.getItem(NOTDUP) || "[]")); } catch { return new Set(); } };
+const dismiss = (x, y) => { const s = notDup(); s.add(pairKey(x, y)); localStorage.setItem(NOTDUP, JSON.stringify([...s].slice(-2000))); };
+const dupes = opts => { const s = notDup(); return onto.duplicates({ limit: 200, ...opts }).filter(p => !s.has(pairKey(p.a.id, p.b.id))); };
+const brief = o => Object.entries(o.props).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join(" · ") || "no details";
+function mergeInto(keep, drop) {
+  if (!confirm(`Merge “${drop.name}” into “${keep.name}”?\n\n“${keep.name}” keeps its details and gains any that are missing, plus all links. “${drop.name}” becomes another name for it.`)) return false;
+  try { onto.merge(keep.id, drop.id); } catch (e) { alert(e.message); return false; }
+  if (selected === drop.id) selected = keep.id;
+  return true;
+}
+
 const typeLabel = t => `${t.icon} ${t.plural || t.name}`;
 const when = t => new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 const srcText = s => s.startsWith("chat:") ? "a chat" : s.startsWith("app:") ? `the app ${s.slice(4)}` : s === "import" ? "an import" : s === "manual" ? "you" : s;
@@ -28,9 +42,11 @@ function rows() {
 }
 
 function renderTable() {
-  const t = typeId && onto.type(typeId), list = rows();
+  if (mode === "dups") return renderDupes();
+  const t = typeId && onto.type(typeId), list = rows(), dupCount = dupes({ type: typeId }).length;
   const cols = t ? t.fields.map(f => f.name).slice(0, 8) : [];
   $("#main").innerHTML = `<div class="bar"><b class="grow">${t ? esc(typeLabel(t)) : "🌐 Everything"} <span class="note">${list.length}</span></b>
+      ${dupCount ? `<button id="dups" title="Things that look like the same one, added twice">🔀 ${dupCount} possible duplicate${dupCount > 1 ? "s" : ""}</button>` : ""}
       ${t ? `<button id="buildapp" title="Open the app builder with these ${esc(t.plural)} as the data">✨ Build an app from ${esc(t.plural)}</button>${t.builtin ? "" : `<button id="deltype" class="danger">Delete type</button>`}` : ""}</div>` +
     (list.length ? `<table><thead><tr><th data-s="name">Name</th>${t ? cols.map(c => `<th data-s="${esc(c)}">${esc(c)}</th>`).join("") : "<th>Type</th><th>Details</th>"}<th>Links</th></tr></thead><tbody>${
       list.map(o => { const ty = onto.type(o.type), n = onto.neighbours(o.id).length;
@@ -40,8 +56,28 @@ function renderTable() {
     }</tbody></table>` : `<div class="empty">${$("#q").value ? "Nothing matches." : t ? `No ${esc(t.plural.toLowerCase())} yet. Press ＋ Add, import a spreadsheet, or mention them in a chat.` : "Nothing here yet. Chat about the people and projects in your life, import a spreadsheet, or press ＋ Add."}</div>`);
   $("#main thead")?.addEventListener("click", e => { const th = e.target.closest("[data-s]"); if (!th) return; sortDir = sortBy === th.dataset.s ? -sortDir : 1; sortBy = th.dataset.s; renderTable(); });
   $("#main tbody")?.addEventListener("click", e => { const tr = e.target.closest("[data-id]"); if (tr) select(tr.dataset.id); });
+  $("#dups")?.addEventListener("click", () => { mode = "dups"; render(); });
   $("#buildapp")?.addEventListener("click", () => { location.href = `./code.html#onto=${encodeURIComponent(typeId)}`; });
   $("#deltype")?.addEventListener("click", () => { if (confirm(`Delete the type “${t.name}” and all ${list.length} of its objects?`)) { onto.removeType(t.id); typeId = null; render(); } });
+}
+
+function renderDupes() {
+  const list = dupes({ type: typeId });
+  $("#main").innerHTML = `<div class="bar"><b class="grow">🔀 Possible duplicates <span class="note">${list.length}</span></b><button id="back">← Back</button></div>
+    ${list.length ? `<p class="note">Chats sometimes add the same person or thing twice (“Asha” and “Asha Rao”). Merging keeps one, with every detail and link.</p>` + list.map((p, i) => {
+      const ty = onto.type(p.a.type);
+      return `<div class="dup" data-i="${i}"><span class="note">${esc(ty?.icon ?? "")} ${esc(p.why)}</span>
+        <div class="pair"><div><b>${esc(p.a.name)}</b><div class="note">${esc(brief(p.a))}</div></div><div><b>${esc(p.b.name)}</b><div class="note">${esc(brief(p.b))}</div></div></div>
+        <div class="row"><button data-k="a">Keep “${esc(p.a.name)}”</button><button data-k="b">Keep “${esc(p.b.name)}”</button><button data-k="no" class="ghost">Not the same</button></div></div>`; }).join("")
+    : `<div class="empty">No duplicates found. 🎉</div>`}`;
+  $("#back").onclick = () => { mode = "table"; render(); };
+  $("#main").querySelectorAll(".dup").forEach(el => el.onclick = e => {
+    const k = e.target.closest("[data-k]")?.dataset.k; if (!k) return;
+    const p = list[+el.dataset.i];
+    if (k === "no") dismiss(p.a.id, p.b.id);
+    else if (!(k === "a" ? mergeInto(p.a, p.b) : mergeInto(p.b, p.a))) return;
+    render(); renderDetail();
+  });
 }
 
 // A small force-directed layout: fine for a few hundred nodes.
@@ -69,13 +105,14 @@ function renderGraph() {
   $("#main svg")?.addEventListener("click", e => { const c = e.target.closest("[data-id]"); if (c) select(c.dataset.id); });
 }
 
-function select(id) { selected = id; renderDetail(); mode === "table" ? renderTable() : renderGraph(); }
+function select(id) { selected = id; renderDetail(); mode === "graph" ? renderGraph() : renderTable(); }
 
 function renderDetail() {
   const o = selected && onto.get(selected);
   if (!o) { $("#detail").innerHTML = `<div class="note">Pick something to see and edit its details and links.</div>`; return; }
   const t = onto.type(o.type), nb = onto.neighbours(o.id);
   const fields = [...new Set([...t.fields.map(f => f.name), ...Object.keys(o.props)])];
+  const sameAs = dupes({ of: o.id });
   $("#detail").innerHTML = `<h2>${esc(t.icon)} ${esc(o.name)}</h2><div class="note">${esc(t.name)} · updated ${when(o.updated)}</div>
     <form id="ed"><label>Name<input name="__name" value="${esc(o.name)}" required></label>
       ${fields.map(f => `<label>${esc(f)}<input name="${esc(f)}" value="${esc(o.props[f] ?? "")}"></label>`).join("")}
@@ -84,6 +121,11 @@ function renderDetail() {
     <h3>Links</h3>
     ${nb.length ? nb.map(n => `<div class="lk">${n.dir === "out" ? `<span class="rel">${esc(n.rel.replace(/_/g, " "))} →</span> <a data-go="${esc(n.obj.id)}">${esc(n.obj.name)}</a>` : `<a data-go="${esc(n.obj.id)}">${esc(n.obj.name)}</a> <span class="rel">${esc(n.rel.replace(/_/g, " "))} → this</span>`}<button data-unlink="${esc(n.link.id)}" title="Remove link">✕</button></div>`).join("") : `<div class="note">No links yet.</div>`}
     <form id="lf" class="row" style="margin-top:8px"><input name="rel" placeholder="works on" style="width:96px" required><input name="to" list="alln" placeholder="…another thing" style="flex:1" required><datalist id="alln">${onto.objects().filter(x => x.id !== o.id).slice(0, 400).map(x => `<option value="${esc(x.name)}">${esc(onto.type(x.type)?.name ?? "")}</option>`).join("")}</datalist><button>Link</button></form>
+    ${sameAs.length ? `<h3>Might be the same as</h3>${sameAs.map(p => { const other = p.a.id === o.id ? p.b : p.a;
+      return `<div class="lk"><a data-go="${esc(other.id)}">${esc(other.name)}</a><span class="rel">${esc(p.why)}</span><button data-merge="${esc(other.id)}" title="Fold it into this one">Merge in</button><button data-notdup="${esc(other.id)}" title="They're different">✕</button></div>`; }).join("")}` : ""}
+    <details class="mergewith"><summary>Merge another ${esc(t.name.toLowerCase())} into this…</summary>
+      <form id="mf" class="row" style="margin-top:6px"><input name="other" list="samet" placeholder="Name" style="flex:1" required><datalist id="samet">${onto.objects(o.type).filter(x => x.id !== o.id).slice(0, 400).map(x => `<option value="${esc(x.name)}">`).join("")}</datalist><button>Merge</button></form></details>
+    ${o.aliases?.length ? `<h3>Also known as</h3><div class="src">${o.aliases.map(esc).join(", ")}</div>` : ""}
     <h3>Where it came from</h3><div class="src">${o.sources.length ? [...new Set(o.sources.map(srcText))].map(esc).join(", ") : "—"}</div>`;
   $("#ed").onsubmit = e => {
     e.preventDefault(); const f = new FormData(e.target), props = {};
@@ -95,6 +137,14 @@ function renderDetail() {
   $("#del").onclick = () => { if (confirm(`Delete “${o.name}” and its links?`)) { onto.remove(o.id); selected = null; render(); renderDetail(); } };
   $("#detail").querySelectorAll("[data-go]").forEach(a => a.onclick = () => select(a.dataset.go));
   $("#detail").querySelectorAll("[data-unlink]").forEach(b => b.onclick = () => { onto.unlink(b.dataset.unlink); renderDetail(); render(); });
+  $("#detail").querySelectorAll("[data-merge]").forEach(b => b.onclick = () => { if (mergeInto(o, onto.get(b.dataset.merge))) { render(); renderDetail(); } });
+  $("#detail").querySelectorAll("[data-notdup]").forEach(b => b.onclick = () => { dismiss(o.id, b.dataset.notdup); renderDetail(); render(); });
+  $("#mf").onsubmit = e => {
+    e.preventDefault(); const name = String(new FormData(e.target).get("other")).trim();
+    const other = onto.find(o.type, name);
+    if (!other || other.id === o.id) return alert(`No other ${t.name.toLowerCase()} called “${name}”.`);
+    if (mergeInto(o, other)) { render(); renderDetail(); }
+  };
   $("#lf").onsubmit = e => {
     e.preventDefault(); const f = new FormData(e.target), name = String(f.get("to")).trim();
     const target = onto.objects().find(x => x.name.toLowerCase() === name.toLowerCase()) || onto.upsert("topic", { name }, "manual");
@@ -102,10 +152,10 @@ function renderDetail() {
   };
 }
 
-function render() { renderTypes(); mode === "table" ? renderTable() : renderGraph(); $("#view").textContent = mode === "table" ? "🕸 Graph" : "▦ Table"; }
+function render() { renderTypes(); mode === "graph" ? renderGraph() : renderTable(); $("#view").textContent = mode === "graph" ? "▦ Table" : "🕸 Graph"; }
 
 $("#q").oninput = () => render();
-$("#view").onclick = () => { mode = mode === "table" ? "graph" : "table"; render(); };
+$("#view").onclick = () => { mode = mode === "graph" ? "table" : "graph"; render(); };
 $("#add").onclick = () => {
   const t = typeId ? onto.type(typeId) : null;
   const name = prompt(`Name of the new ${t ? t.name.toLowerCase() : "thing"}:`)?.trim(); if (!name) return;
