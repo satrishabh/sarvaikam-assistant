@@ -1,6 +1,7 @@
 // Sarvaikam browser tools. Pure ES module: storage is injected so it runs in Node tests too.
 
-export function makeTools(store, fetchFn = globalThis.fetch?.bind(globalThis)) {
+// `extra`: more tools ({impl, schemas}, e.g. the knowledge graph's). `onto`: to-dos also become Task objects there.
+export function makeTools(store, fetchFn = globalThis.fetch?.bind(globalThis), { extra = null, onto = null } = {}) {
   const load = (k, d) => { try { return JSON.parse(store.getItem(k)) ?? d; } catch { return d; } };
   const save = (k, v) => store.setItem(k, JSON.stringify(v));
 
@@ -27,6 +28,7 @@ export function makeTools(store, fetchFn = globalThis.fetch?.bind(globalThis)) {
     add_task: ({ text, due = "" }) => {
       const t = tasks(); const id = Math.max(0, ...t.map(x => x.id)) + 1;
       t.push({ id, text, due, done: false }); save("sv.tasks", t);
+      try { onto?.upsert("task", { name: text, props: { status: "open", ...(due ? { due } : {}) } }, "chat:task"); } catch { /* the graph is optional */ }
       return `Task #${id} added.`;
     },
     list_tasks: ({ include_done = false } = {}) => {
@@ -36,7 +38,9 @@ export function makeTools(store, fetchFn = globalThis.fetch?.bind(globalThis)) {
     complete_task: ({ id }) => {
       const t = tasks(); const x = t.find(x => x.id === Number(id));
       if (!x) return `No task #${id}.`;
-      x.done = true; save("sv.tasks", t); return `Task #${id} marked done.`;
+      x.done = true; save("sv.tasks", t);
+      try { const o = onto?.find("task", x.text); if (o) onto.update(o.id, { props: { ...o.props, status: "done" } }); } catch { /* optional */ }
+      return `Task #${id} marked done.`;
     },
 
     save_note: ({ title, content }) => { const n = notes(); n[title] = content; save("sv.notes", n); return `Note saved: ${title}`; },
@@ -86,7 +90,9 @@ export function makeTools(store, fetchFn = globalThis.fetch?.bind(globalThis)) {
     fn("calculate", "Evaluate arithmetic exactly, e.g. '1250*0.18' or 'sqrt(2)'.", { expression: S }, ["expression"]),
     fn("web_search", "Search Wikipedia for facts.", { query: S }, ["query"]),
     fn("read_wikipedia", "Read the text of a Wikipedia article by title.", { title: S }, ["title"]),
+    ...(extra?.schemas || []),
   ];
+  if (extra?.impl) Object.assign(impl, extra.impl);
 
   async function run(name, args) {
     if (!impl[name]) return `Error: unknown tool ${name}`;
@@ -109,7 +115,7 @@ export function makeTools(store, fetchFn = globalThis.fetch?.bind(globalThis)) {
 }
 
 // Tools that change state: a small model's confirmation can be written from the result itself.
-export const ACTION_TOOLS = new Set(["remember", "forget", "add_task", "complete_task", "save_note"]);
+export const ACTION_TOOLS = new Set(["remember", "forget", "add_task", "complete_task", "save_note", "knowledge_save", "knowledge_link"]);
 
 export function confirmAction(name, args, result) {
   if (/^(Error|Skipped|No )/.test(result)) return result.replace(/^Skipped: the user did not ask to ([^.]+)\..*/, "I didn't $1 because you didn't ask me to.");
@@ -117,6 +123,7 @@ export function confirmAction(name, args, result) {
     case "remember": return `Got it, I'll remember: *${args.fact}*.`;
     case "add_task": return `Added to your tasks: **${args.text}**${args.due ? ` (due ${args.due})` : ""}.`;
     case "save_note": return `Saved your note **${args.title}**.`;
+    case "knowledge_save": case "knowledge_link": return `🧠 ${result}`;
     default: return result;
   }
 }

@@ -18,6 +18,10 @@ export const BASE_TYPES = [
 export const LIMITS = { types: 40, objects: 5000, links: 20000, fields: 40, value: 2000, name: 120 };
 const FIELD_TYPES = ["text", "number", "date", "category", "boolean"];
 
+const ICONS = [[/customer|client|buyer/i, "🛒"], [/product|item|stock|inventory/i, "📦"], [/order|invoice|bill|receipt/i, "🧾"], [/student|course|class/i, "🎓"],
+  [/book|article|paper/i, "📚"], [/vehicle|car|bike|scooter/i, "🚗"], [/employee|staff|member|team/i, "🧑‍💼"], [/supplier|vendor/i, "🚚"], [/expense|payment|transaction/i, "💸"],
+  [/recipe|dish|meal/i, "🍲"], [/lead|deal|opportunit/i, "🎯"], [/property|flat|house/i, "🏠"], [/patient|doctor/i, "🩺"], [/movie|film|show/i, "🎬"], [/song|music/i, "🎵"]];
+const guessIcon = name => ICONS.find(([re]) => re.test(name))?.[1] || "🔷";
 export const slugId = s => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 const norm = s => String(s ?? "").toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const relId = s => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "related_to";
@@ -46,7 +50,7 @@ export function makeOntology(ls = globalThis.localStorage, { now = () => Date.no
     if (!t) {
       if (Object.keys(v.types).length >= LIMITS.types) throw new Error(`You can have up to ${LIMITS.types} object types.`);
       let tid = slugId(nm) || "type", n = 2; while (v.types[tid]) tid = `${slugId(nm)}-${n++}`;
-      t = v.types[tid] = { id: tid, name: nm[0].toUpperCase() + nm.slice(1), plural: plural || (nm.endsWith("s") ? nm : nm + "s"), icon: icon || "🔷", fields: [] };
+      t = v.types[tid] = { id: tid, name: nm[0].toUpperCase() + nm.slice(1), plural: plural || (nm.endsWith("s") ? nm : nm.endsWith("y") && !/[aeiou]y$/i.test(nm) ? nm.slice(0, -1) + "ies" : nm + "s"), icon: icon || guessIcon(nm), fields: [] };
     }
     for (const f of fields) {
       const fname = String(f.name ?? f).trim().slice(0, 60);

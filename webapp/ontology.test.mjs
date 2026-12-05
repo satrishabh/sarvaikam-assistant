@@ -94,3 +94,10 @@ test("ontology brief tells the builder to use the live data API", async () => {
   const b = ontologyBrief(o.type("person"), o.table("person"));
   assert.match(b, /sarvaikam\.data\.list\("person"\)/); assert.match(b, /- role: text/); assert.match(b, /"name":"Asha"/);
 });
+
+test("new types get a fitting icon and plural", () => {
+  const o = fresh();
+  assert.equal(o.defineType({ name: "Customer" }).icon, "🛒");
+  const c = o.defineType({ name: "Company" }); assert.equal(c.plural, "Companies"); assert.equal(c.icon, "🔷");
+  assert.equal(o.defineType({ name: "Survey" }).plural, "Surveys");
+});

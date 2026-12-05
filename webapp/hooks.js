@@ -205,7 +205,7 @@ export function installGuardrails(hooks, opts = {}) {
   });
 
   hooks.use("pre_tool", "no_secret_storage", ctx => {
-    if (!["remember", "save_note", "add_task"].includes(ctx.value.name)) return;
+    if (!["remember", "save_note", "add_task", "knowledge_save", "knowledge_link"].includes(ctx.value.name)) return;
     const text = JSON.stringify(ctx.value.arguments ?? {});
     const hits = findSensitive(text).filter(h => h.secret);
     if (hits.length) return { action: "block", reason: `refused to store ${hits[0].kind}`, reply: `Skipped: refusing to store a ${hits[0].kind}. Tell the user it was not saved for their safety.` };

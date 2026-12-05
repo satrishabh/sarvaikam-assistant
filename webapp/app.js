@@ -10,6 +10,7 @@ import { pickSkill, skillPrompt } from "./skills.js";
 import { skills, openSkills, attachSlash } from "./skillsui.js";
 import { mountAccount } from "./authui.js";
 import { makeOntology, EXTRACT_SYSTEM, parseExtraction, worthExtracting } from "./ontology.js";
+import { knowledgeTools, knowledgeSummary } from "./knowtools.js";
 const onto = makeOntology();
 const learnOn = () => localStorage.getItem("sv.know.learn") !== "off";
 mountAccount(document.getElementById("account"), { align: "left" });
@@ -43,7 +44,7 @@ const MAX_ROUNDS = 5;
 const HISTORY_CHARS = () => (IS_MOBILE || GPU.low ? 3000 : 9000);
 
 const $ = s => document.querySelector(s);
-const T = makeTools(localStorage);
+const T = makeTools(localStorage, undefined, { extra: knowledgeTools(onto), onto });
 let engine = null, loadedModel = null, busy = false, HAS_GPU = false;
 // Where the AI runs: "auto" (best provider you have a key for, with fail-over), one provider's
 // id, or "device" (WebLLM on WebGPU: private, downloads a model).
@@ -86,6 +87,7 @@ Guidelines:
 - When the user shares a lasting preference or fact about themselves, call remember.
 - Use the task tools for to-dos and reminders, notes for anything worth keeping, calculate for arithmetic.
 - When asked about the user's plans or saved info, check both search_notes and list_tasks.
+- The user's knowledge graph holds the people, projects, customers and other things they told you about or imported${(() => { const k = knowledgeSummary(onto); return k ? `: ${k}` : " (empty so far)"; })()}. Use knowledge_query for counts, lists, filters and totals over it, knowledge_get for one thing, and knowledge_save / knowledge_link when the user tells you something new about them or asks to change it.
 - Use web_search / read_wikipedia for facts you are unsure about and cite the link.
 - Never invent tool results.
 ${withTools ? TOOL_SECTION() : "\nThe tools have already run; their results are above. Now reply directly to the user in one or two friendly sentences, saying what was done or answering the question. Do not explain your reasoning and do not call any tools."}${skillPrompt(skill, isSmall(activeModel()) ? 700 : 4000)}`;
@@ -98,7 +100,7 @@ You may call one or more functions to assist with the user query.
 
 You are provided with function signatures within <tools></tools> XML tags:
 <tools>
-${T.schemas.map(s => JSON.stringify(s)).join("\n")}
+${T.schemas.filter(s => !isSmall(activeModel()) || !/^knowledge_(get|save|link)$/.test(s.function.name)).map(s => JSON.stringify(s)).join("\n")}
 </tools>
 
 For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
