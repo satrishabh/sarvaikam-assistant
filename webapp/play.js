@@ -1,6 +1,8 @@
 // Opens an app shared as a link (#z=<compressed HTML>) in a sandboxed frame.
 import { unpackApp, STORAGE_SHIM } from "./preview.js";
 import { injectHead } from "./codeutil.js";
+import { AI_SHIM, makeAiBridge, connectFrame } from "./aibridge.js";
+import { makeKeyStore, createAutoEngine, byId } from "./providers.js";
 
 const $ = s => document.querySelector(s);
 const z = new URLSearchParams(location.hash.slice(1)).get("z");
@@ -27,7 +29,15 @@ async function main() {
     const json = JSON.stringify(e.data.store);
     if (json.length < 2e6 && Object.values(e.data.store).every(v => typeof v === "string")) localStorage.setItem(key, json);
   });
-  frame.srcdoc = injectHead(html, STORAGE_SHIM(saved));
+  // AI in shared apps runs on the VIEWER's own key, so it is off until they say yes (remembered per link).
+  const keys = makeKeyStore(), aiKey = `${key}:ai`;
+  const engine = createAutoEngine({ keys });
+  const bridge = makeAiBridge({
+    engine: () => engine,
+    allow: () => localStorage.getItem(aiKey) === "yes" || askAi(title, engine.candidates("chat")[0]).then(ok => { if (ok) localStorage.setItem(aiKey, "yes"); return ok; }),
+  });
+  connectFrame(() => frame.contentWindow, bridge);
+  frame.srcdoc = injectHead(html, STORAGE_SHIM(saved) + AI_SHIM(true));
 
   $("#remix").hidden = false;
   $("#remix").onclick = () => {
@@ -37,3 +47,10 @@ async function main() {
   };
 }
 main();
+
+function askAi(title, provider) {
+  const d = $("#aiask");
+  $("#aiapp").textContent = title; $("#aiprov").textContent = byId(provider)?.label || "your AI provider";
+  d.showModal();
+  return new Promise(res => { d.onclose = () => res(d.returnValue === "yes"); });
+}

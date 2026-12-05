@@ -17,7 +17,10 @@ import { CONSOLE_SHIM, STORAGE_SHIM, PICK_SHIM, packApp, makeVersions, ago } fro
 import { Hooks, installGuardrails, findSensitive, redact } from "./hooks.js";
 import { openStore } from "./db-client.js";
 import { pickSkill, skillPrompt } from "./skills.js";
+import { AI_SHIM, makeAiBridge, connectFrame } from "./aibridge.js";
 import { skills, openSkills, attachSlash } from "./skillsui.js";
+import { mountAccount } from "./authui.js";
+mountAccount(document.getElementById("account"));
 
 const $ = s => document.querySelector(s);
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
@@ -296,7 +299,7 @@ const setStyleOf = (name, id) => { const m = styleMap(); id ? (m[name] = id) : d
 const styleOf = name => { const id = styleMap()[name]; const s = id && skills.get(id); return s && s.enabled ? s : null; };
 let previewName = null;
 addEventListener("message", e => {
-  if (!e.data?.sv || e.source !== $("#frame").contentWindow) return;
+  if (!e.data?.sv || e.source !== $("#frame").contentWindow || e.data.ai) return;
   if ("picked" in e.data) return onPicked(e.data.picked);
   if (e.data.store) {
     const v = e.data.store, json = JSON.stringify(v ?? {});
@@ -312,7 +315,14 @@ function previewTarget() {
   return null;
 }
 const savedData = name => { try { return JSON.parse(localStorage.getItem(appKey(name)) || "{}"); } catch { return {}; } };
-const previewDoc = (f, { pick = true } = {}) => injectHead(bundleHtml(f.content, files), CONSOLE_SHIM + STORAGE_SHIM(savedData(f.name)) + (pick ? PICK_SHIM : ""));
+const previewDoc = (f, { pick = true, ai = true } = {}) => injectHead(bundleHtml(f.content, files), CONSOLE_SHIM + STORAGE_SHIM(savedData(f.name)) + AI_SHIM(ai) + (pick ? PICK_SHIM : ""));
+// Apps can call `await sarvaikam.ai(prompt)`: answered here with the user's own key, which the app never sees.
+const aiBridge = makeAiBridge({
+  engine: () => ready() ? eng() : null,
+  check: async prompt => { const r = await hooks.run("pre_input", { value: prompt }); return r.blocked ? (r.reply || "A guardrail blocked this AI request.") : null; },
+  onUse: () => out("log", `🤖 ${previewName || "The app"} asked the AI (${routeText({ provider: eng().candidates("chat")[0], model: modelFor(eng().candidates("chat")[0], keys.get(eng().candidates("chat")[0]), "chat") })})`),
+});
+connectFrame(() => $("#frame").contentWindow, aiBridge);
 const versions = makeVersions();
 
 async function run({ quiet = false } = {}) {
@@ -547,7 +557,8 @@ function shortcuts() {
 
 function exportApp(t) {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([bundleHtml(t.content, files)], { type: "text/html" }));
+  const html = bundleHtml(t.content, files);
+  a.href = URL.createObjectURL(new Blob([/sarvaikam\.ai\b/.test(html) ? injectHead(html, AI_SHIM(false)) : html], { type: "text/html" }));
   a.download = t.name; a.click();
 }
 function popout() {
@@ -555,7 +566,7 @@ function popout() {
   const w = open("", "_blank"); if (!w) return alert("Allow pop-ups for this site to open the preview in a new tab.");
   w.document.write(`<!doctype html><title>${esc(t.name)} · preview</title><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block}</style><iframe sandbox="allow-scripts allow-modals allow-forms"></iframe>`);
   w.document.close();
-  w.document.querySelector("iframe").srcdoc = previewDoc(t);
+  w.document.querySelector("iframe").srcdoc = previewDoc(t, { ai: false });
   w.opener = null;
 }
 $("#popout").onclick = popout;
@@ -631,6 +642,7 @@ Build exactly what the user describes as ONE self-contained HTML file: semantic 
 - Responsive down to 360px-wide phones; accessible (labels, focus states, good contrast, keyboard use).
 - If the app holds user data, save it in localStorage and load it on start. Include realistic sample content (Indian context is fine: ₹, Indian names), never lorem ipsum.
 - No alert()/prompt()/confirm(); show messages in the page. Handle empty and invalid input.
+- Only if the app needs AI (generate, summarise, rewrite, classify, chat, quiz questions…): call \`const text = await sarvaikam.ai(prompt, { system })\` or \`const data = await sarvaikam.ai(prompt, { json: true })\` (returns parsed JSON; describe the exact shape in the prompt). It uses the user's own AI key, so never ask for a key or call any AI API directly. Show a loading state, disable the button while waiting, and show the error message (e.message) in the page if it fails.
 Reply with ONE short sentence about what you built, then the complete file in ONE \`\`\`html block. Nothing after the block.`;
 const FOLLOWUPS = ["Polish the design", "Add a dark mode toggle", "Make it work great on phones", "Add a way to export the data as CSV"];
 

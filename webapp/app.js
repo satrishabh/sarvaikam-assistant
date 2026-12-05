@@ -8,6 +8,8 @@ import { createAutoEngine, byId, detectProvider, PROVIDERS, HF_TOKEN_PAGE, model
 import { keys, openKeys, keyCount, test as testKey } from "./keys.js";
 import { pickSkill, skillPrompt } from "./skills.js";
 import { skills, openSkills, attachSlash } from "./skillsui.js";
+import { mountAccount } from "./authui.js";
+mountAccount(document.getElementById("account"), { align: "left" });
 
 // Families shown in the picker; the q4f16 / q4f32 build is chosen per device.
 const FAMILIES = [

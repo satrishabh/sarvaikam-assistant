@@ -8,10 +8,21 @@
 No install, no sign-up, no server of ours: the page talks straight to the AI provider you choose, and
 your chats, notes, tasks, memory and code stay in your browser.
 
+## 👤 Sarvaikam profile (optional sign-in)
+**👤 Sign in** (in the chat sidebar and the editor header) uses your profile at `profile.sarvaikam.com`, a Keycloak server in the `sarvaikam` realm. The browser signs in with OpenID Connect (authorization code with PKCE), so there's no client secret and no server. Tokens stay in this browser and refresh on their own. Chats, apps and API keys stay local whether or not you sign in. Settings are in [`webapp/auth.js`](webapp/auth.js).
+
+Keycloak setup, needed once (Clients → Create client):
+- Client ID `sarvaikam-assistant`, OpenID Connect, **Client authentication: Off** (public client), Standard flow **on**, Direct access grants off.
+- Valid redirect URIs: `https://satrishabh.github.io/sarvaikam-assistant/*` (add `http://localhost:8765/*` for local testing).
+- Valid post logout redirect URIs: the same. Web origins: `https://satrishabh.github.io`.
+- Advanced → Proof Key for Code Exchange Code Challenge Method: `S256`.
+- To offer **Create a profile**, turn on Realm settings → Login → User registration.
+
 ## ✨ Build apps without code
 Open the editor and press **✨ Build** (or go straight to `code.html#build`).
 - **Describe it:** e.g. "an expense tracker with categories and a pie chart". The AI writes one self-contained HTML app straight into the editor while you watch, then runs it. Ask for changes in plain words, such as "add a dark mode toggle".
 - **📷 From a picture:** attach, paste or drop a screenshot, a design mock-up, a hand-drawn sketch or a photo of a paper form. A vision model writes down what it sees (layout, text, colours, controls), which you can expand to check under "What the AI saw". Then the code model builds a working app from that description. This works with Claude, OpenAI, Gemini, OpenRouter, Bedrock, Mistral, Groq, Together and Hugging Face (Qwen3-VL). DeepSeek can't read images, so it's skipped for this step. The picture is shrunk to 1600 px in your browser and sent only to your AI provider. It isn't saved in your history.
+- **🤖 Apps that use AI:** ask for things like "a recipe helper: type what's in my fridge, get 3 recipes". The app calls `await sarvaikam.ai(prompt)` (or `{ json: true }` to get parsed JSON). Requests run through your own key, and the app never sees it. Apps get at most 12 requests a minute, one at a time, and guardrails apply. On a share link, AI runs on the *viewer's* key, and only after they press **Allow for this app**. In exported files, AI calls fail with a clear message.
 - **🎨 Design styles:** pick a look before building: Minimal, Playful, Business, or Hindi + English (bilingual labels, ₹, Indian dates). Or press **＋ Your brand** to save your own colours, fonts and tone. The app remembers its style, so later changes keep the look. You can also type `/playful a habit tracker`, or pick **Restyle** in the command palette. Styles are ordinary skills (`scope: build`) and can be imported and exported as SKILL.md.
 - **Templates, no key needed:** To-do list, Landing page (HTML + CSS + JS files), Dashboard with a chart, Form that exports CSV, Calculator, and a Python data script.
 - **Live preview:** pages re-render as you type. Multi-file projects work, because local `<link>` and `<script src>` files are inlined. Apps keep their data between runs, stored separately from Sarvaikam's own storage, so a sandboxed app can never read your API keys.

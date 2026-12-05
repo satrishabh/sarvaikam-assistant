@@ -16,6 +16,11 @@
   header a, header button { font: inherit; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); text-decoration: none; cursor: pointer; }
   header .primary { background: var(--accent); color: #fff; border-color: transparent; }
   iframe { border: 0; width: 100%; height: 100%; background: #fff; display: block; }
+  dialog { max-width: 420px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); font-size: 14px; }
+  dialog::backdrop { background: #0006; } dialog h3 { margin: 0 0 8px; }
+  dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog button { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  dialog .primary { background: var(--accent); color: #fff; border-color: transparent; }
   .msg { padding: 40px 20px; text-align: center; color: var(--muted); font-size: 15px; }
 </style>
 </head>
@@ -26,6 +31,11 @@
   <button id="remix" class="primary" hidden>✏️ Remix in the editor</button>
   <a href="./code.html#build">✨ Build your own</a>
 </header>
+<dialog id="aiask"><form method="dialog">
+  <h3>Let “<span id="aiapp"></span>” use AI?</h3>
+  <p>This app wants to send requests to <b id="aiprov"></b> using <b>your own API key</b>. The app never sees the key, but each request may use a little of your credit, and the app's author wrote what it asks. At most 12 requests a minute.</p>
+  <div class="row"><button value="no">Not now</button><button value="yes" class="primary">Allow for this app</button></div>
+</form></dialog>
 <main id="main"><div class="msg">Opening the app…</div></main>
 <script type="module" src="./play.js"></script>
 </body>

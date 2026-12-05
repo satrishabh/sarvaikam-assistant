@@ -10,6 +10,7 @@ export const TEMPLATES = [
 
 /** Ideas for "describe your app". */
 export const IDEAS = [
+  "A recipe helper: type what is in my fridge and get 3 Indian recipes (uses AI)",
   "An expense tracker with categories, monthly totals and a pie chart",
   "A Pomodoro timer with a task list and a sound when time is up",
   "A landing page for my home bakery with a menu and WhatsApp order button",
