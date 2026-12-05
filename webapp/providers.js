@@ -38,22 +38,23 @@ export const PROVIDERS = [
     def: { chat: "openrouter/auto", code: "openrouter/auto", fast: "openrouter/auto" } },
   { id: "groq", label: "Groq (fastest)", kind: "openai", base: "https://api.groq.com/openai/v1", hint: "gsk_…",
     keyUrl: "https://console.groq.com/keys", steps: "Sign in → Create API key. Free tier, very fast.",
-    def: { chat: "openai/gpt-oss-120b", code: "openai/gpt-oss-120b", fast: "openai/gpt-oss-20b" },
-    prefer: { chat: [/gpt-oss-120b/, /llama-3\.3-70b/], code: [/gpt-oss-120b/, /qwen.*coder/i], fast: [/gpt-oss-20b/, /llama-3\.1-8b/] },
+    def: { chat: "openai/gpt-oss-120b", code: "openai/gpt-oss-120b", fast: "openai/gpt-oss-20b", vision: "meta-llama/llama-4-scout-17b-16e-instruct" },
+    prefer: { chat: [/gpt-oss-120b/, /llama-3\.3-70b/], code: [/gpt-oss-120b/, /qwen.*coder/i], fast: [/gpt-oss-20b/, /llama-3\.1-8b/], vision: [/llama-4-maverick/, /llama-4-scout/] },
     skip: /whisper|tts|guard|playai|orpheus|compound/ },
   { id: "mistral", label: "Mistral (Codestral)", kind: "openai", base: "https://api.mistral.ai/v1", hint: "32-char key",
     keyUrl: "https://console.mistral.ai/api-keys", steps: "Sign in → API keys → Create new key. Free experiment tier.",
-    def: { chat: "mistral-large-latest", code: "codestral-latest", fast: "codestral-latest" } },
+    def: { chat: "mistral-large-latest", code: "codestral-latest", fast: "codestral-latest", vision: "mistral-medium-latest" } },
   { id: "deepseek", label: "DeepSeek", kind: "openai", base: "https://api.deepseek.com", hint: "sk-…",
     keyUrl: "https://platform.deepseek.com/api_keys", steps: "Sign in → API keys → Create. Very cheap.",
-    def: { chat: "deepseek-chat", code: "deepseek-chat", fast: "deepseek-chat" } },
+    def: { chat: "deepseek-chat", code: "deepseek-chat", fast: "deepseek-chat" }, vision: false },
   { id: "together", label: "Together AI", kind: "openai", base: "https://api.together.xyz/v1", hint: "tgp_…",
     keyUrl: "https://api.together.ai/settings/api-keys", steps: "Sign in → API keys.",
-    def: { chat: "meta-llama/Llama-3.3-70B-Instruct-Turbo", code: "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8", fast: "meta-llama/Llama-3.3-70B-Instruct-Turbo" },
-    prefer: { code: [/Qwen3-Coder-480B/, /Coder/] } },
+    def: { chat: "meta-llama/Llama-3.3-70B-Instruct-Turbo", code: "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8", fast: "meta-llama/Llama-3.3-70B-Instruct-Turbo", vision: "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8" },
+    prefer: { code: [/Qwen3-Coder-480B/, /Coder/], vision: [/Llama-4-Maverick/, /-VL-/i] } },
   { id: "huggingface", label: "Hugging Face", kind: "openai", base: "https://router.huggingface.co/v1", hint: "hf_…",
     keyUrl: HF_TOKEN_PAGE, steps: "Sign in → keep “Make calls to Inference Providers” ticked → Create token. Free monthly credits.",
-    def: { chat: "Qwen/Qwen3.8-27B", code: "Qwen/Qwen3-Coder-480B-A35B-Instruct", fast: "Qwen/Qwen3-Coder-30B-A3B-Instruct" },
+    def: { chat: "Qwen/Qwen3.8-27B", code: "Qwen/Qwen3-Coder-480B-A35B-Instruct", fast: "Qwen/Qwen3-Coder-30B-A3B-Instruct", vision: "Qwen/Qwen3-VL-235B-A22B-Instruct" },
+    prefer: { vision: [/Qwen3(\.\d+)?-VL-.*Instruct/i, /-VL-/i] },
     models: ["Qwen/Qwen3.8-27B", "Qwen/Qwen3-Coder-480B-A35B-Instruct", "Qwen/Qwen3-Coder-Next", "Qwen/Qwen3-Coder-30B-A3B-Instruct", "moonshotai/Kimi-K2.7-Code", "zai-org/GLM-5.3-Flash", "openai/gpt-oss-120b", "deepseek-ai/DeepSeek-V3.2"] },
   { id: "custom", label: "Custom (OpenAI-compatible)", kind: "openai", hint: "optional",
     keyUrl: "", steps: "Any OpenAI-compatible server: Ollama (OLLAMA_ORIGINS=*), LM Studio, vLLM, LiteLLM…",
@@ -66,6 +67,7 @@ export const byId = id => PROVIDERS.find(p => p.id === id);
 export const DEFAULT_RANK = {
   chat: ["anthropic", "openai", "gemini", "azure", "bedrock", "openrouter", "deepseek", "mistral", "groq", "together", "huggingface", "custom"],
   code: ["anthropic", "openai", "gemini", "mistral", "deepseek", "azure", "bedrock", "openrouter", "together", "huggingface", "groq", "custom"],
+  vision: ["anthropic", "openai", "gemini", "openrouter", "azure", "bedrock", "mistral", "groq", "together", "huggingface", "custom"],   // reads screenshots and sketches
   fast: ["groq", "mistral", "gemini", "openai", "anthropic", "deepseek", "together", "huggingface", "openrouter", "azure", "bedrock", "custom"],
 };
 
@@ -154,19 +156,43 @@ export async function* sseChunks(body) {
 
 /** Merge consecutive same-role turns and split out the system prompt (Anthropic/Bedrock need strict alternation). */
 export function splitSystem(messages) {
-  const system = messages.filter(m => m.role === "system").map(m => m.content).join("\n\n");
+  const system = messages.filter(m => m.role === "system").map(m => textOf(m.content)).join("\n\n");
   const out = [];
+  const parts = c => Array.isArray(c) ? c : [{ type: "text", text: String(c) }];
   for (const m of messages) {
-    if (m.role === "system" || !String(m.content ?? "").trim()) continue;
-    const role = m.role === "assistant" ? "assistant" : "user";
-    if (out.at(-1)?.role === role) out.at(-1).content += "\n\n" + m.content;
-    else out.push({ role, content: String(m.content) });
+    if (m.role === "system" || !(Array.isArray(m.content) ? m.content.length : String(m.content ?? "").trim())) continue;
+    const role = m.role === "assistant" ? "assistant" : "user", prev = out.at(-1);
+    if (prev?.role === role) prev.content = typeof prev.content === "string" && !Array.isArray(m.content) ? prev.content + "\n\n" + m.content : [...parts(prev.content), ...parts(m.content)];
+    else out.push({ role, content: Array.isArray(m.content) ? m.content : String(m.content) });
   }
   if (out[0]?.role === "assistant") out.unshift({ role: "user", content: "(continuing)" });
   return { system, messages: out };
 }
 
 const chunk = content => ({ choices: [{ delta: { content } }] });
+
+// Messages may carry OpenAI-style parts: [{type:"text",text}, {type:"image_url",image_url:{url}}].
+export const textOf = c => Array.isArray(c) ? c.filter(p => p.type === "text").map(p => p.text).join("\n") : String(c ?? "");
+const dataUrl = u => String(u).match(/^data:(image\/[\w.+-]+);base64,(.*)$/s);
+/** OpenAI image parts -> Anthropic content blocks. */
+export function toAnthropicContent(c) {
+  if (!Array.isArray(c)) return c;
+  return c.map(p => {
+    if (p.type !== "image_url") return { type: "text", text: p.text ?? "" };
+    const m = dataUrl(p.image_url.url);
+    return m ? { type: "image", source: { type: "base64", media_type: m[1], data: m[2] } } : { type: "image", source: { type: "url", url: p.image_url.url } };
+  });
+}
+/** OpenAI image parts -> Bedrock Converse content blocks. */
+export function toBedrockContent(c) {
+  if (!Array.isArray(c)) return [{ text: c }];
+  return c.map(p => {
+    if (p.type !== "image_url") return { text: p.text ?? "" };
+    const m = dataUrl(p.image_url.url);
+    if (!m) throw new ProviderError("bedrock", 400, "images must be uploaded, not linked");
+    return { image: { format: m[1].split("/")[1].replace("jpg", "jpeg"), source: { bytes: m[2] } } };
+  });
+}
 
 // ---------------- adapters ----------------
 function openaiTarget(p, cfg) {
@@ -203,7 +229,7 @@ async function* anthropicStream(p, cfg, model, req, fetchFn) {
   const client = new Anthropic({ apiKey: cfg.key, dangerouslyAllowBrowser: true, maxRetries: 0, ...(fetchFn !== globalThis.fetch ? { fetch: fetchFn } : {}) });
   const { system, messages } = splitSystem(req.messages);
   const params = {
-    model, system, messages,
+    model, system, messages: messages.map(m => ({ ...m, content: toAnthropicContent(m.content) })),
     max_tokens: Math.max(req.max_tokens ?? 0, 16000),                    // room for adaptive thinking
     output_config: { effort: req.task === "fast" ? "low" : "medium" },
   };
@@ -235,7 +261,7 @@ async function* bedrockStream(p, cfg, model, req, fetchFn) {
     headers: { Authorization: `Bearer ${cfg.key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       ...(system ? { system: [{ text: system }] } : {}),
-      messages: messages.map(m => ({ role: m.role, content: [{ text: m.content }] })),
+      messages: messages.map(m => ({ role: m.role, content: toBedrockContent(m.content) })),
       inferenceConfig: { maxTokens: Math.min(req.max_tokens ?? 4096, 8192), ...(stops.length ? { stopSequences: stops } : {}) },
     }),
   });
@@ -252,6 +278,7 @@ export function modelFor(id, cfg, task = "chat") {
   const p = byId(id);
   if (cfg?.models?.[task]) return cfg.models[task];
   if (p.id === "azure") return cfg?.models?.chat || "";
+  if (task === "vision" && !p.def.vision && !p.prefer?.vision) return modelFor(id, cfg, "chat");   // its chat models see images
   const listed = cfg?.listed || [];
   for (const re of p.prefer?.[task] || []) { const hit = listed.find(m => re.test(m) && !(p.skip?.test(m))); if (hit) return hit; }
   return p.def[task] || p.def.chat || cfg?.models?.chat || "";
@@ -297,7 +324,7 @@ export function createAutoEngine({ keys, only = null, ls = globalThis.localStora
   const engine = {
     kind: "cloud", provider: only || "auto", lastRoute: null,
     candidates(task = "chat") {
-      const ids = only ? [only] : keys.order(task).filter(id => keys.ready(id));
+      const ids = (only ? [only] : keys.order(task).filter(id => keys.ready(id))).filter(id => task !== "vision" || byId(id).vision !== false);
       const fresh = ids.filter(id => !coolingDown(id, ls));
       return fresh.length ? fresh : ids;                  // all cooling down: try anyway
     },

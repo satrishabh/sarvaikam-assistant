@@ -675,6 +675,56 @@ $("#gobuild").onclick = () => build($("#idea").value);
 attachSlash($("#idea"), "build");
 $("#idea").onkeydown = e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) build($("#idea").value); };
 $("#gclose").onclick = () => $("#gallery").close();
+
+// 📷 Build from a picture: a screenshot, a hand-drawn sketch, a photo of a paper form.
+let picture = null;                                       // data URL, shrunk to at most 1600px
+async function shrinkImage(file, max = 1600) {
+  if (!/^image\//.test(file.type)) throw new Error("That isn't a picture.");
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.88);
+}
+async function setPicture(file) {
+  try { picture = file ? await shrinkImage(file) : null; }
+  catch (e) { picture = null; $("#gimgnote").textContent = e.message; return; }
+  $("#gthumb").hidden = !picture; if (picture) $("#gthumb img").src = picture;
+  $("#gimgnote").textContent = picture ? "The picture goes to your AI provider. Add words to say what should differ." : "or paste / drop a screenshot or sketch";
+  $("#idea").placeholder = picture ? "Optional: e.g. make it a working app that saves entries" : "e.g. An expense tracker with categories, monthly totals and a pie chart";
+}
+$("#gimg").onchange = e => { setPicture(e.target.files[0]); e.target.value = ""; };
+$("#gimgx").onclick = () => setPicture(null);
+$("#idea").addEventListener("paste", e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith("image/")); if (f) { e.preventDefault(); setPicture(f); } });
+$("#gallery").addEventListener("dragover", e => { if ([...e.dataTransfer.items].some(i => i.type.startsWith("image/"))) { e.preventDefault(); $("#gallery").classList.add("drop"); } });
+$("#gallery").addEventListener("dragleave", e => { if (e.target === $("#gallery")) $("#gallery").classList.remove("drop"); });
+$("#gallery").addEventListener("drop", e => { $("#gallery").classList.remove("drop"); const f = [...e.dataTransfer.files].find(f => f.type.startsWith("image/")); if (f) { e.preventDefault(); setPicture(f); } });
+
+const SEE_SYSTEM = `You turn a picture of an app or web page into a precise build spec for a front-end developer who cannot see it.
+The picture may be a screenshot, a design mock-up, a hand-drawn sketch or a photo of a paper form.
+Write Markdown, no code:
+1. **What it is**: one sentence, and whether it's a screenshot, mock-up or sketch.
+2. **Layout**, top to bottom: every section, its arrangement (columns, cards, sidebar, table) and rough proportions.
+3. **Text**: all visible text, word for word (transcribe handwriting; mark unreadable words with [?]).
+4. **Controls and data**: every input, button, list, table or chart, with the sample values shown.
+5. **Look**: colours as hex estimates, corner roundness, font feel, spacing, light or dark.
+6. **Behaviour** the design implies (what buttons do, what gets saved or calculated).
+For a sketch, describe the polished app it intends, not the pencil marks. If it shows a real company's sign-in, payment or account page, describe a generic version without that company's name or logo.`;
+
+/** Step 1 of a picture build: a vision model writes a spec the code model can build from. */
+async function readPicture(img, desc, body) {
+  if (!eng().candidates("vision").length) throw new Error("None of your AI providers can read pictures (DeepSeek can't). Add a key for Claude, OpenAI, Gemini, Hugging Face or Groq, or describe the app in words.");
+  body.innerHTML = md("📷 _Reading your picture…_");
+  const stream = await eng().chat.completions.create({ task: "vision", max_tokens: 2000, temperature: 0.2, messages: [
+    { role: "system", content: SEE_SYSTEM },
+    { role: "user", content: [{ type: "text", text: desc ? `The user also says: ${desc}` : "Describe this for the developer." }, { type: "image_url", image_url: { url: img } }] },
+  ] });
+  let spec = "";
+  for await (const c of stream) { spec += c.choices[0]?.delta?.content ?? ""; body.innerHTML = md(`📷 _Reading your picture…_\n\n${spec}`); scrollAi(); }
+  spec = spec.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  if (spec.length < 40) throw new Error("The AI couldn't read the picture. Try a clearer or larger image, or describe the app in words.");
+  return { spec, route: eng().lastRoute };
+}
 $("#gnew").onclick = () => { $("#gallery").close(); newFile(); };
 $("#build").onclick = openGallery;
 
@@ -690,17 +740,19 @@ async function useTemplate(t) {
 
 async function build(desc) {
   desc = String(desc).trim();
-  if (!desc) return $("#idea").focus();
+  const img = picture;
+  if (!desc && !img) return $("#idea").focus();
   if (busy) return;
   $("#gallery").close();
   if (!ready()) { showPanel("ai"); addMsg("ai", "Building an app needs an API key: any provider works, and the provider is detected from the key. Or start from a template (✨ Build → templates), which needs no key.").querySelector(".body").append(keyButton()); return; }
   const pk = pickSkill(desc, buildStyles(), { auto: false });   // "/playful a habit tracker"
   const look = pk.skill || chosenStyle();
   if (pk.skill) desc = pk.text || "A simple, useful app";
-  const pre = await hooks.run("pre_input", { value: desc });
-  addMsg("me", (look ? `${look.icon} ${look.name} · ` : "") + desc, "build");
+  const pre = await hooks.run("pre_input", { value: desc || "Build the app in this picture." });
+  const me = addMsg("me", (look ? `${look.icon} ${look.name} · ` : "") + (desc || "Build the app in this picture."), "build");
+  if (img) { const i = document.createElement("img"); i.className = "shot"; i.src = img; i.alt = "Attached picture"; me.querySelector(".body").append(i); }
   if (pre.blocked) { addMsg("ai", pre.reply || "I can't help with that."); return; }
-  const name = uniqueName(appFileName(desc));
+  const name = uniqueName(desc ? appFileName(desc) : "from-picture.html");
   files.push({ name, content: "" }); openFile(name); showPanel("code");
   busy = building = true; $("#send").disabled = true;
   const box = addMsg("ai", ""), body = box.querySelector(".body"); body.classList.add("cursor");
@@ -712,31 +764,40 @@ async function build(desc) {
     if (active === name) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: code }, selection: { anchor: code.length }, scrollIntoView: true, userEvent: "input.ai" });
     else { f.content = code; saveFiles(); }
   };
+  let seen = null, specEl = "";
   try {
+    if (img) {
+      seen = await readPicture(img, desc ? pre.value : "", body);
+      specEl = `<details class="spec"><summary>📷 What the AI saw${seen.route ? ` (${esc(routeText(seen.route))})` : ""}</summary>${md(seen.spec)}</details>`;
+    }
+    const request = seen
+      ? `${desc ? pre.value : "Build the app shown in the user's picture."}\n\nThe user attached a picture. A colleague who can see it described it below. Recreate it faithfully as a working app: same layout, text and colours${look ? " (but follow the design style above where they conflict)" : ""}, with real behaviour behind every control.\n\n---\n${seen.spec}`
+      : pre.value;
     const stream = await eng().chat.completions.create({ task: "code", max_tokens: 8192, temperature: 0.4, messages: [
-      { role: "system", content: BUILD_SYSTEM + skillPrompt(look) }, { role: "user", content: pre.value },
+      { role: "system", content: BUILD_SYSTEM + skillPrompt(look) }, { role: "user", content: request },
     ] });
     for await (const c of stream) {
       raw += c.choices[0]?.delta?.content ?? "";
-      body.innerHTML = md(streamingView(raw)); scrollAi();
+      body.innerHTML = specEl + md(streamingView(raw)); scrollAi();
       if (performance.now() - lastPaint > 150) { lastPaint = performance.now(); paint(); }
     }
     raw = raw.replace(/<think>[\s\S]*?<\/think>/g, "");
     if (extractCode(raw) == null) throw new Error("No code came back. Try describing the app differently, or start from a template.");
     paint();
-    versions.add(name, extractCode(raw), `✨ Built: ${desc.slice(0, 70)}`);
+    versions.add(name, extractCode(raw), `✨ Built: ${(desc || "from a picture").slice(0, 70)}`);
     setStyleOf(name, look?.id);
     const post = await hooks.run("post_output", { value: raw.replace(/```[\s\S]*?(```|$)/g, "").trim(), userText: desc, toolsRun: [] });
-    body.innerHTML = md(`${post.value || "Here it is."}\n\nBuilt **${name}** and it's running in the preview. Ask for changes below, or try:`);
+    body.innerHTML = specEl + md(`${post.value || "Here it is."}\n\nBuilt **${name}** and it's running in the preview. Ask for changes below, or try:`);
     const chips = document.createElement("div"); chips.className = "ideas";
     for (const f of FOLLOWUPS) { const b = document.createElement("button"); b.className = "chip"; b.textContent = f; b.onclick = () => ask(f, "edit"); chips.append(b); }
     body.append(chips);
     box.querySelector(".meta").textContent = `${look ? `${look.icon} ${look.name} style · ` : ""}${routeText(eng().lastRoute)} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
-    thread.push({ role: "user", content: `Build: ${desc}` }, { role: "assistant", content: `Built ${name}.` });
+    thread.push({ role: "user", content: `Build: ${desc || "the app in my picture"}` }, { role: "assistant", content: `Built ${name}.` });
+    if (img && picture === img) setPicture(null);           // keep it on failure so the user can retry
     building = false; run();
-    await log(`Build: ${desc}`, post.value, eng().lastRoute);
+    await log(`Build: ${desc || "📷 from a picture"}`, post.value, eng().lastRoute);
   } catch (e) {
-    body.innerHTML = md(`**Error:** ${e.message || e}`);
+    body.innerHTML = specEl + md(`**Error:** ${e.message || e}`);
     if (e.noKeys || /rejected the key|no credit/.test(e.message)) body.append(keyButton());
     const f = files.find(x => x.name === name);
     if (f && !f.content.trim() && files.length > 1) { files = files.filter(x => x !== f); active = files[0].name; saveFiles(); openFile(active); }

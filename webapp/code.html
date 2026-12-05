@@ -103,6 +103,12 @@
   .ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
   .brow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .pic { display: flex; gap: 8px; align-items: center; margin: 8px 0 0; font-size: 12px; flex-wrap: wrap; }
+  #gthumb { position: relative; display: inline-flex; } #gthumb img { height: 56px; max-width: 120px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+  #gthumb button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 1; }
+  .gallery.drop { outline: 3px dashed var(--accent); outline-offset: -8px; }
+  .m .shot { display: block; max-width: 180px; max-height: 140px; border-radius: 8px; margin-top: 6px; }
+  .m details.spec { margin: 6px 0; font-size: 12.5px; } .m details.spec summary { cursor: pointer; color: var(--muted); }
   .styles { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
   .styles .chip { color: var(--ink); background: var(--panel); border: 1px solid var(--line); }
   .styles .chip.on { background: var(--accent); color: #fff; border-color: transparent; }
@@ -172,6 +178,9 @@
   <h2>✨ Build something</h2>
   <p>Describe an app or page in plain words. The AI writes it into the editor and shows it running; then ask for changes like “add a dark mode”.</p>
   <textarea id="idea" placeholder="e.g. An expense tracker with categories, monthly totals and a pie chart"></textarea>
+  <div class="pic"><label class="chip" title="A screenshot, a hand-drawn sketch, or a photo of a paper form">📷 From a picture<input type="file" id="gimg" accept="image/*" hidden></label>
+    <span id="gthumb" hidden><img alt="Attached picture"><button type="button" id="gimgx" aria-label="Remove picture">✕</button></span>
+    <span class="muted" id="gimgnote">or paste / drop a screenshot or sketch</span></div>
   <div class="ideas" id="ideas"></div>
   <div class="styles" id="styles" role="radiogroup" aria-label="Design style"></div>
   <div class="brow"><button class="primary" id="gobuild">✨ Build it</button><span class="muted" id="buildnote"></span></div>

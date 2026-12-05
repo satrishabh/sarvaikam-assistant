@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { detectProvider, makeKeyStore, createAutoEngine, createProviderEngine, splitSystem, modelFor, listModels, coolingDown, sseChunks } from "./providers.js";
+import { detectProvider, makeKeyStore, createAutoEngine, createProviderEngine, splitSystem, modelFor, listModels, coolingDown, sseChunks, toAnthropicContent, toBedrockContent, textOf } from "./providers.js";
 
 const mem = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
 const enc = s => new TextEncoder().encode(s);
@@ -137,4 +137,30 @@ test("anthropic: SDK request uses Opus 5.5, adaptive effort, fallbacks; streams 
   assert.equal(sent.body.output_config.effort, "medium");
   assert.equal(sent.body.temperature, undefined, "sampling params are rejected on Opus 5.5");
   assert.ok(sent.body.max_tokens >= 16000);
+});
+
+test("images: parts survive merging and convert for Claude and Bedrock; vision routing", async () => {
+  const img = { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJD" } };
+  const s = splitSystem([{ role: "system", content: "S" }, { role: "user", content: "first" }, { role: "user", content: [{ type: "text", text: "build this" }, img] }]);
+  assert.equal(s.messages.length, 1);
+  assert.deepEqual(s.messages[0].content, [{ type: "text", text: "first" }, { type: "text", text: "build this" }, img]);
+  assert.deepEqual(toAnthropicContent(s.messages[0].content)[2], { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "QUJD" } });
+  assert.deepEqual(toBedrockContent(s.messages[0].content)[2], { image: { format: "jpeg", source: { bytes: "QUJD" } } });
+  assert.equal(textOf(s.messages[0].content), "first\nbuild this");
+  // bedrock request body carries the image
+  let body;
+  const f = async (url, init) => { body = JSON.parse(init.body); return { ok: true, json: async () => ({ output: { message: { content: [{ text: "ok" }] } } }) }; };
+  await collect(await createProviderEngine("bedrock", { key: "ABSK", region: "us-east-1" }, { fetchFn: f }).chat.completions.create({ messages: [{ role: "user", content: [{ type: "text", text: "x" }, img] }] }));
+  assert.equal(body.messages[0].content[1].image.format, "jpeg");
+  // models per task
+  assert.equal(modelFor("huggingface", {}, "vision"), "Qwen/Qwen3-VL-235B-A22B-Instruct");
+  assert.equal(modelFor("huggingface", { listed: ["Qwen/Qwen3.5-VL-72B-Instruct", "Qwen/Qwen3-Coder-Next"] }, "vision"), "Qwen/Qwen3.5-VL-72B-Instruct");
+  assert.equal(modelFor("openai", { listed: ["gpt-5.2", "gpt-5.2-mini"] }, "vision"), "gpt-5.2", "OpenAI's chat model sees images");
+  assert.equal(modelFor("anthropic", {}, "vision"), "claude-opus-5-5");
+  // a provider without image input is skipped for vision only
+  const ls = mem(), keys = makeKeyStore(ls);
+  keys.set("deepseek", { key: "sk-x" }); keys.set("groq", { key: "gsk_x" });
+  const eng = createAutoEngine({ keys, ls });
+  assert.deepEqual(eng.candidates("vision"), ["groq"]);
+  assert.ok(eng.candidates("chat").includes("deepseek"));
 });
