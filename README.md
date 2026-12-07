@@ -21,6 +21,18 @@ Sarvaikam keeps a typed model of your world: **object types** with fields (Perso
 - **Apps share the same data model:** in ✨ Build, pick **🧠 From my knowledge**, or press **Build an app from Customers** on the Knowledge page. You can also tick **Keep it in my knowledge graph** when attaching a spreadsheet. The app then reads and writes live records with `await sarvaikam.data.list("customer")`, `.save(type, {id?, name, …})`, `.remove(type, id)` and `.types()`. Several apps, and the assistant, see the same records.
 - **Safety:** an app asks once per type before it can use your data, because a sandboxed app can still reach the internet. Apps you build for a type are allowed automatically. Shared links never get access, and exported files have it switched off. Everything stays in your browser.
 
+## 🧭 Claude model strategy
+Anthropic is the primary provider for every kind of task. Instead of one fixed model, each Claude request gets the model that suits its context ([`webapp/modelstrategy.js`](webapp/modelstrategy.js)):
+
+| Context | Model · effort |
+| --- | --- |
+| Background work (chat titles, knowledge extraction, inline completions), small talk | **Haiku 5.5** · low |
+| Everyday questions | **Sonnet 5.5** · low |
+| Code, images, hard questions (debugging, design, comparisons, "why does…"), long context, several tool steps | **Opus 5.5** · medium |
+| "Think carefully…", very long context | **Opus 5.5** · high |
+
+The reply's footer shows which model answered and why, for example `via Anthropic · claude-haiku-5-5 (Haiku · quick: small talk)`. To pin one model, choose it for that task in 🔑 API keys. Strategies are a small ordered list, so it's easy to add or reorder them.
+
 ## 🚀 AIO platform in the chat
 Signed in with your AIO account, you can ask the assistant about your apps on the AIO platform (`app.sarvaikam.com`): "what are my projects?", "why did the shop build fail?", "show the last failed runs". It uses `aio_projects`, `aio_runs` and `aio_run`, which reads the run's steps and the end of the failing step's log, then explains the cause and the fix. Calls use your own AIO login, so you only see what the AIO portal shows you. It is read-only for now, and secrets in logs are redacted before the model sees them. The AIO side has to be switched on once by its admin: see `docs/architecture/API-TOKENS.md` in `aio-gitops`.
 

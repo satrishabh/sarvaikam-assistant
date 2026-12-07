@@ -56,7 +56,7 @@ const where = () => { const w = localStorage.getItem("sv.engine"); return !w || 
 const isCloud = () => where() !== "device";
 const cloudReady = () => where() === "auto" ? keyCount() > 0 : keys.ready(where());
 const activeModel = () => isCloud() ? (loadedModel || where()) : $("#model").value;
-const routeLabel = r => `via ${byId(r.provider)?.label.replace(/ \(.*\)$/, "")} · ${r.model}`;
+const routeLabel = r => `via ${byId(r.provider)?.label.replace(/ \(.*\)$/, "")} · ${r.model}${r.why ? ` (${r.why})` : ""}`;
 let store = null, dbMode = "starting";
 let chat = null, pendingSkill = null;   // { id, title, messages: [{ role, content, show, call?, dbId?, rating? }] }
 const hooks = new Hooks(e => store?.logEvent({ ...e, conversation_id: chat?.id ?? null }).catch(() => {}));

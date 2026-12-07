@@ -128,7 +128,7 @@ test("anthropic: SDK request uses Opus 5.5, adaptive effort, fallbacks; streams 
     return new Response(text, { status: 200, headers: { "content-type": "text/event-stream" } });
   };
   const out = await collect(await createProviderEngine("anthropic", { key: "sk-ant-x" }, { fetchFn })
-    .chat.completions.create({ messages: [{ role: "system", content: "S" }, { role: "user", content: "hi" }], stop: ["<tool_response>"] }));
+    .chat.completions.create({ messages: [{ role: "system", content: "S" }, { role: "user", content: "Why does my build fail with a race condition?" }], stop: ["<tool_response>"] }));
   assert.equal(out, "Hello Claude");
   assert.match(sent.url, /api\.anthropic\.com\/v1\/messages/);
   assert.equal(sent.body.model, "claude-opus-5-5");
@@ -137,6 +137,20 @@ test("anthropic: SDK request uses Opus 5.5, adaptive effort, fallbacks; streams 
   assert.equal(sent.body.output_config.effort, "medium");
   assert.equal(sent.body.temperature, undefined, "sampling params are rejected on Opus 5.5");
   assert.ok(sent.body.max_tokens >= 16000);
+});
+
+test("anthropic: small talk goes to Haiku (low effort, no server fallback); a pinned model always wins", async () => {
+  const bodies = [];
+  const fetchFn = async (url, init) => { bodies.push(JSON.parse(init.body));
+    const e = [{ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "x", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } }, { type: "message_stop" }];
+    return new Response(e.map(x => `event: ${x.type}\ndata: ${JSON.stringify(x)}\n\n`).join(""), { status: 200, headers: { "content-type": "text/event-stream" } }); };
+  await collect(await createProviderEngine("anthropic", { key: "k" }, { fetchFn }).chat.completions.create({ messages: [{ role: "user", content: "hi" }] }));
+  assert.equal(bodies[0].model, "claude-haiku-5-5"); assert.equal(bodies[0].output_config.effort, "low"); assert.equal(bodies[0].fallbacks, undefined);
+  await collect(await createProviderEngine("anthropic", { key: "k", models: { chat: "claude-opus-5-5" } }, { fetchFn }).chat.completions.create({ messages: [{ role: "user", content: "hi" }] }));
+  assert.equal(bodies[1].model, "claude-opus-5-5", "pinned in API keys");
+  await collect(await createProviderEngine("anthropic", { key: "k", listed: ["claude-opus-5-5"] }, { fetchFn }).chat.completions.create({ messages: [{ role: "user", content: "hi" }] }));
+  assert.equal(bodies[2].model, "claude-opus-5-5", "key without Haiku access falls back to the default");
 });
 
 test("images: parts survive merging and convert for Claude and Bedrock; vision routing", async () => {

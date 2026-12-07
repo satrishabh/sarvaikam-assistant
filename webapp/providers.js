@@ -1,3 +1,4 @@
+import { pickClaude } from "./modelstrategy.js";
 // Bring-your-own-key AI providers, called straight from the browser (every endpoint below
 // allows CORS). Each engine exposes the WebLLM-style interface the app already uses:
 //   engine.chat.completions.create({ messages, max_tokens, stop, task }) -> async iterator of
@@ -231,7 +232,7 @@ async function* anthropicStream(p, cfg, model, req, fetchFn) {
   const params = {
     model, system, messages: messages.map(m => ({ ...m, content: toAnthropicContent(m.content) })),
     max_tokens: Math.max(req.max_tokens ?? 0, 16000),                    // room for adaptive thinking
-    output_config: { effort: req.task === "fast" ? "low" : "medium" },
+    output_config: { effort: req.effort || (req.task === "fast" ? "low" : "medium") },   // set explicitly: defaults differ by model
   };
   const stops = (req.stop || []).filter(s => s.trim());
   if (stops.length) params.stop_sequences = stops;
@@ -274,6 +275,19 @@ async function* bedrockStream(p, cfg, model, req, fetchFn) {
 const ADAPTERS = { openai: openaiStream, anthropic: anthropicStream, bedrock: bedrockStream };
 
 /** Which model a provider uses for a task: the user's pick, else the best match in its live list, else the default. */
+/**
+ * The model (and Claude effort) for one request. Claude without a pinned model follows the context
+ * strategy (modelstrategy.js): Haiku / Sonnet / Opus by what the request needs. Returns {model, effort?, why?}.
+ */
+export function chooseModel(id, cfg, task, req = {}) {
+  if (byId(id)?.kind === "anthropic" && !cfg?.models?.[task]) {
+    const c = pickClaude({ ...req, task });
+    const listed = cfg?.listed || [];
+    if (!listed.length || listed.includes(c.model)) return { model: c.model, effort: c.effort, why: `${c.label}: ${c.why}` };
+  }
+  return { model: modelFor(id, cfg, task) };
+}
+
 export function modelFor(id, cfg, task = "chat") {
   const p = byId(id);
   if (cfg?.models?.[task]) return cfg.models[task];
@@ -307,9 +321,9 @@ export function createProviderEngine(id, cfg, { fetchFn = globalThis.fetch?.bind
   return {
     kind: "cloud", provider: id,
     chat: { completions: { create: async req => {
-      const model = req.model || modelFor(id, cfg, req.task || task);
-      if (!model) throw new ProviderError(id, 400, "no model set: pick one in 🔑 API keys");
-      return ADAPTERS[p.kind](p, cfg, model, { max_tokens: 4096, temperature: 0.6, ...req, task: req.task || task }, fetchFn);
+      const t = req.task || task, pick = req.model ? { model: req.model } : chooseModel(id, cfg, t, req);
+      if (!pick.model) throw new ProviderError(id, 400, "no model set: pick one in 🔑 API keys");
+      return ADAPTERS[p.kind](p, cfg, pick.model, { max_tokens: 4096, temperature: 0.6, ...req, effort: req.effort || pick.effort, task: t }, fetchFn);
     } } },
   };
 }
@@ -334,12 +348,12 @@ export function createAutoEngine({ keys, only = null, ls = globalThis.localStora
       if (!ids.length) { const e = new Error("No API key added yet. Open 🔑 API keys to add one."); e.noKeys = true; throw e; }
       const errors = [];
       for (const id of ids) {
-        const cfg = keys.get(id), model = req.model && only ? req.model : modelFor(id, cfg, task);
+        const cfg = keys.get(id), pick = req.model && only ? { model: req.model } : chooseModel(id, cfg, task, req), model = pick.model;
         try {
-          const it = createProviderEngine(id, cfg, { fetchFn, task }).chat.completions.create({ ...req, model });
+          const it = createProviderEngine(id, cfg, { fetchFn, task }).chat.completions.create({ ...req, model, effort: req.effort || pick.effort });
           const iter = (await it)[Symbol.asyncIterator]();
           const first = await iter.next();                // fail over only before any text arrives
-          engine.lastRoute = { provider: id, model }; onRoute(engine.lastRoute);
+          engine.lastRoute = { provider: id, model, ...(pick.why ? { why: pick.why } : {}) }; onRoute(engine.lastRoute);
           clearCooldown(id, ls);
           return (async function* () { if (!first.done) yield first.value; for (let n = await iter.next(); !n.done; n = await iter.next()) yield n.value; })();
         } catch (e) {
