@@ -14,6 +14,7 @@ import { knowledgeTools, knowledgeSummary } from "./knowtools.js";
 const onto = makeOntology();
 const learnOn = () => localStorage.getItem("sv.know.learn") !== "off";
 mountAccount(document.getElementById("account"), { align: "left" });
+window.svAppearance?.mount(document.getElementById("appearance"));
 
 // Families shown in the picker; the q4f16 / q4f32 build is chosen per device.
 const FAMILIES = [

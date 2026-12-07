@@ -8,6 +8,9 @@
 No install, no sign-up, no server of ours: the page talks straight to the AI provider you choose, and
 your chats, notes, tasks, memory and code stay in your browser.
 
+## 🎨 Look and feel
+An Apple-style design system ([`webapp/design.css`](webapp/design.css)): system fonts, Apple's system colours, translucent sidebars, rounded sheets and soft depth, with the same token approach as the AIO portal. Choose **System / Light / Dark** and an accent colour (Blue, Indigo, Purple, Pink, Red, Orange, Green, Graphite) in ⚙ Settings → Appearance, or with the switch in the editor and Knowledge headers. The choice applies to every page and every open tab, including the code editor. Reduced motion and increased contrast are respected.
+
 ## 🧠 Knowledge graph: one ontology for the assistant and your apps
 Sarvaikam keeps a typed model of your world: **object types** with fields (Person, Organization, Project, Task, Place, Event, Topic, plus your own, like Customer or Product), **objects**, and **links** between them ("Ravi manages Website revamp").
 - **The assistant fills it from your chats** (cloud models). After a reply, a quick extraction step saves durable facts you stated. API keys, card, Aadhaar and PAN numbers are stripped out. A note under the reply shows what was learned. Switch it off in ⚙ Settings → Knowledge graph.
@@ -19,9 +22,9 @@ Sarvaikam keeps a typed model of your world: **object types** with fields (Perso
 - **Safety:** an app asks once per type before it can use your data, because a sandboxed app can still reach the internet. Apps you build for a type are allowed automatically. Shared links never get access, and exported files have it switched off. Everything stays in your browser.
 
 ## 👤 Sarvaikam profile (optional sign-in)
-**👤 Sign in** (in the chat sidebar and the editor header) uses your profile at `profile.sarvaikam.com`, a Keycloak server in the `sarvaikam` realm. The browser signs in with OpenID Connect (authorization code with PKCE), so there's no client secret and no server. Tokens stay in this browser and refresh on their own. Chats, apps and API keys stay local whether or not you sign in. Settings are in [`webapp/auth.js`](webapp/auth.js).
+**👤 Sign in** (in the chat sidebar and the editor header) uses your **AIO platform account**: the Keycloak server at `profile.sarvaikam.com`, realm `aio`, the same login as the AIO portal. The browser signs in with OpenID Connect (authorization code with PKCE), so there's no client secret and no server. Tokens stay in this browser and refresh on their own. Chats, apps and API keys stay local whether or not you sign in. Settings are in [`webapp/auth.js`](webapp/auth.js).
 
-Keycloak setup, needed once. The quickest way: in the `sarvaikam` realm go to Clients → **Import client** and upload [`deploy/keycloak-client-sarvaikam-assistant.json`](deploy/keycloak-client-sarvaikam-assistant.json). To set it up by hand instead (Clients → Create client):
+Keycloak setup, needed once. The quickest way: in the `aio` realm go to Clients → **Import client** and upload [`deploy/keycloak-client-sarvaikam-assistant.json`](deploy/keycloak-client-sarvaikam-assistant.json). To set it up by hand instead (Clients → Create client):
 - Client ID `sarvaikam-assistant`, OpenID Connect, **Client authentication: Off** (public client), Standard flow **on**, Direct access grants off.
 - Valid redirect URIs: `https://satrishabh.github.io/sarvaikam-assistant/*` (add `http://localhost:8765/*` for local testing).
 - Valid post logout redirect URIs: the same. Web origins: `https://satrishabh.github.io`.

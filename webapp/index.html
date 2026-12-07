@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script src="./appearance.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3a5ccc">
@@ -137,6 +138,7 @@
     .msg.user .bubble { max-width: 92%; }
   }
 </style>
+<link rel="stylesheet" href="./design.css">
 </head>
 <body>
 <div class="topbar"><button id="menu" aria-label="Chats">☰</button><span class="brand2">Sarvaikam</span><a href="./code.html" aria-label="Code editor" style="text-decoration:none;font-size:18px;padding:4px 6px">⌨️</a><button id="settings" aria-label="Settings">⚙</button></div>
@@ -169,6 +171,8 @@
     <button class="keysbtn" id="keysbtn">🔑 API keys</button>
     <button class="keysbtn" id="skillsbtn">🧩 Skills</button>
     <div id="devicebox"><h3>Model</h3><select id="model"></select></div>
+    <h3>Appearance</h3>
+    <div id="appearance"></div>
     <h3>Memory</h3>
     <div id="memory" class="kv"></div>
     <h3>Tasks</h3>

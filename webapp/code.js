@@ -25,6 +25,7 @@ const onto = makeOntology();
 import { skills, openSkills, attachSlash } from "./skillsui.js";
 import { mountAccount } from "./authui.js";
 mountAccount(document.getElementById("account"));
+window.svAppearance?.mount(document.getElementById("appearance"), { compact: true });
 
 const $ = s => document.querySelector(s);
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
@@ -84,7 +85,8 @@ const routeText = r => r ? `${byId(r.provider).label.replace(/ \(.*\)$/, "")} ·
 // ---------------- editor ----------------
 const LANG_EXT = { javascript: () => javascript(), typescript: () => javascript({ typescript: true }), python, html, css, json, markdown, sql, java, c: cpp, cpp, rust, php, go };
 const langConf = new Compartment(), themeConf = new Compartment();
-const dark = matchMedia("(prefers-color-scheme: dark)");
+// Follows ⚙ Appearance (System / Light / Dark), not just the device.
+const dark = { get matches() { return window.svAppearance ? svAppearance.dark() : matchMedia("(prefers-color-scheme: dark)").matches; } };
 
 // Ghost text (Copilot-style inline suggestion)
 const setGhost = StateEffect.define();
@@ -134,7 +136,7 @@ const view = new EditorView({
     langConf.of([]), themeConf.of(dark.matches ? oneDark : []), EditorView.lineWrapping,
   ] }),
 });
-dark.addEventListener("change", () => view.dispatch({ effects: themeConf.reconfigure(dark.matches ? oneDark : []) }));
+window.svAppearance?.onChange(() => view.dispatch({ effects: themeConf.reconfigure(dark.matches ? oneDark : []) }));
 
 function openFile(name) {
   active = name; saveFiles();

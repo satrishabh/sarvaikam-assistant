@@ -3,6 +3,7 @@ import { makeOntology } from "./ontology.js";
 import { parseTable } from "./datautil.js";
 
 const onto = makeOntology();
+window.svAppearance?.mount(document.getElementById("appearance"), { compact: true });
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let typeId = null, selected = null, mode = "table", sortBy = null, sortDir = 1;

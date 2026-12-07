@@ -3,7 +3,7 @@
 // Tokens stay in this browser. API keys are unaffected: they never leave the browser either way.
 
 export const AUTH = {
-  issuer: "https://profile.sarvaikam.com/realms/sarvaikam",
+  issuer: "https://profile.sarvaikam.com/realms/aio",          // the AIO platform realm: one account for AIO and Sarvaikam
   clientId: "sarvaikam-assistant",
   scope: "openid profile email",
 };

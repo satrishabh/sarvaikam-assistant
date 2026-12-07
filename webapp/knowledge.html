@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script src="./appearance.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3a5ccc">
@@ -52,6 +53,7 @@
   details.mergewith { margin-top: 12px; font-size: 12px; color: var(--muted); } details.mergewith summary { cursor: pointer; }
   @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 6px; } nav button { width: auto; gap: 6px; } aside { border-left: 0; border-top: 1px solid var(--line); } svg { height: 60vh; } }
 </style>
+<link rel="stylesheet" href="./design.css">
 </head>
 <body>
 <header>
@@ -63,6 +65,7 @@
   <button id="newtype">＋ Type</button>
   <label class="btn" title="A Sarvaikam knowledge file (.json), or a spreadsheet (.csv) to add as a type">⇪ Import<input type="file" id="imp" accept=".json,.csv,.tsv,.txt"></label>
   <button id="exp">⇩ Export</button>
+  <span id="appearance" class="compact"></span>
 </header>
 <div class="wrap">
   <nav id="types"></nav>
