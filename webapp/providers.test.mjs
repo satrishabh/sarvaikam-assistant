@@ -46,7 +46,7 @@ test("auto: uses task ranking, falls over on 401/402/429 and cools the failed pr
     if (url.includes("huggingface")) return ok("Hi ", "there");
     throw new Error("unexpected " + url);
   };
-  // fast task: groq is ranked first, is rate-limited, so Hugging Face answers (anthropic skipped by stubbing it out)
+  // fast task: anthropic is stubbed out and groq is rate-limited, so Hugging Face answers
   k.remove("anthropic");
   const routes = [];
   const eng = createAutoEngine({ keys: k, ls, fetchFn, onRoute: r => routes.push(r) });

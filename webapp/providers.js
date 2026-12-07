@@ -68,7 +68,7 @@ export const DEFAULT_RANK = {
   chat: ["anthropic", "openai", "gemini", "azure", "bedrock", "openrouter", "deepseek", "mistral", "groq", "together", "huggingface", "custom"],
   code: ["anthropic", "openai", "gemini", "mistral", "deepseek", "azure", "bedrock", "openrouter", "together", "huggingface", "groq", "custom"],
   vision: ["anthropic", "openai", "gemini", "openrouter", "azure", "bedrock", "mistral", "groq", "together", "huggingface", "custom"],   // reads screenshots and sketches
-  fast: ["groq", "mistral", "gemini", "openai", "anthropic", "deepseek", "together", "huggingface", "openrouter", "azure", "bedrock", "custom"],
+  fast: ["anthropic", "groq", "mistral", "gemini", "openai", "deepseek", "together", "huggingface", "openrouter", "azure", "bedrock", "custom"],
 };
 
 /** Guess which provider a pasted key belongs to. */
