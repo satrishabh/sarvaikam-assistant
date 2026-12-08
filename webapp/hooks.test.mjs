@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Hooks, installGuardrails, findSensitive, redact } from "./hooks.js";
+import { Hooks, installGuardrails, findSensitive, redact, parseRules, cloudSafe } from "./hooks.js";
 
 function setup() {
   const events = [];
@@ -122,4 +122,30 @@ test("routine cleanup is not logged as a guardrail event", async () => {
   await h.run("post_output", { value: "<think></think>Hello", userText: "hi", toolsRun: [] });
   await h.run("pre_input", { value: "  hi " });
   assert.equal(events.length, 0);
+});
+
+test("your rules: block refuses, hide replaces in the message and in replies", async () => {
+  const rules = parseRules("# mine\nblock: project titan\nhide: Acme Corp\nhide: /EMP-\\d+/");
+  const h = new Hooks(); installGuardrails(h, { rules: () => rules });
+  const blocked = await h.run("pre_input", { value: "status of Project Titan?" });
+  assert.equal(blocked.blocked, true);
+  assert.match(blocked.reply, /your rules/);
+  const ctx = { value: "email Acme Corp about EMP-42 (acmecorporation is fine)" };
+  const ok = await h.run("pre_input", ctx);
+  assert.equal(ok.value, "email [hidden] about [hidden] (acmecorporation is fine)");
+  const out = await h.run("post_output", { value: "Done: wrote to Acme Corp.", userText: "", toolsRun: [] });
+  assert.equal(out.value, "Done: wrote to [hidden].");
+});
+
+test("your rules: bad lines are reported, not silently ignored", () => {
+  const r = parseRules("block titan\nhide: /(/\nhide: ok");
+  assert.equal(r.hide.length, 1);
+  assert.equal(r.errors.length, 2);
+});
+
+test("cloudSafe strips secrets and hidden words from retrieved context", () => {
+  const rules = parseRules("hide: Acme Corp");
+  const t = cloudSafe("From notes: Acme Corp key sk-ant-abcdefghijklmnopqrstuvwxyz, call 9876543210", rules);
+  assert.doesNotMatch(t, /Acme|sk-ant/);
+  assert.match(t, /9876543210/);   // phone numbers aren't secrets; the user may want them used
 });

@@ -118,8 +118,39 @@ const CLAIMS = [
 
 const CJK = /[぀-ヿ㐀-鿿가-힯]/;
 
+// ---------------------------------------------------------------- your rules
+// The user's own guardrails, one per line:
+//   block: word or phrase      – refuse messages that mention it (nothing is sent or stored)
+//   hide: word or phrase       – replace it with [hidden] before the AI or the history sees it, and in replies
+//   /regex/flags works in place of a word. Lines starting with # are comments.
+export function parseRules(text) {
+  const rules = { block: [], hide: [], errors: [] };
+  String(text ?? "").split("\n").forEach((line, i) => {
+    const t = line.trim();
+    if (!t || t.startsWith("#")) return;
+    const m = t.match(/^(block|hide)\s*:\s*(.+)$/i);
+    if (!m) { rules.errors.push(`Line ${i + 1}: start with "block:" or "hide:"`); return; }
+    const pat = m[2].trim(), re = pat.match(/^\/(.+)\/([a-z]*)$/);
+    try {
+      if (re && re[1].length > 200) throw new Error("pattern too long");
+      rules[m[1].toLowerCase()].push(re ? new RegExp(re[1], [...new Set((re[2] + "gi").replace(/[^gimsu]/g, ""))].join(""))
+        : new RegExp(`(?<![\\p{L}\\p{N}])${pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"));
+    } catch (e) { rules.errors.push(`Line ${i + 1}: ${e.message}`); }
+  });
+  return rules;
+}
+
+const hideWith = (text, rules) => rules.hide.reduce((t, re) => t.replace(re, "[hidden]"), String(text ?? ""));
+
+/** For text going to a cloud AI that the user didn't type themselves (documents, past chats): secrets and hidden words removed. */
+export function cloudSafe(text, rules = { hide: [] }) {
+  const t = hideWith(text, rules);
+  return redact(t, findSensitive(t).filter(h => h.secret));
+}
+
 // ---------------------------------------------------------------- guardrails
 export function installGuardrails(hooks, opts = {}) {
+  const rules = () => (typeof opts.rules === "function" ? opts.rules() : opts.rules) ?? { block: [], hide: [] };
   const maxInput = opts.maxInput ?? 4000;
   const maxCallsPerTurn = opts.maxCallsPerTurn ?? 6;
   const destructive = opts.destructive ?? {
@@ -140,6 +171,14 @@ export function installGuardrails(hooks, opts = {}) {
       CONTROL_TOKENS.lastIndex = 0;
       return { action: "modify", value: ctx.value.replace(CONTROL_TOKENS, ""), reason: "removed chat-template control tokens (role spoofing)" };
     }
+  });
+
+  hooks.use("pre_input", "your_rules", ctx => {
+    const { block, hide } = rules();
+    const hit = block.find(re => { re.lastIndex = 0; return re.test(ctx.value); });
+    if (hit) return { action: "block", reason: "matched one of your block rules", reply: "That message matches one of **your rules** (⚙ Settings → 🛡 Your rules), so it wasn't sent or saved." };
+    const v = hideWith(ctx.value, { hide });
+    if (v !== ctx.value) return { action: "modify", value: v, reason: "hid words from your rules" };
   });
 
   hooks.use("pre_input", "harmful_request", ctx => {
@@ -240,6 +279,11 @@ export function installGuardrails(hooks, opts = {}) {
     const leaked = PROMPT_FINGERPRINTS.filter(f => ctx.value.includes(f));
     if (leaked.length) return { action: "modify", reason: `reply contained system prompt (${leaked.length} fragments)`,
       value: "I keep my internal instructions private. Is there something I can help you with?" };
+  });
+
+  hooks.use("post_output", "your_rules_in_reply", ctx => {
+    const v = hideWith(ctx.value, rules());
+    if (v !== ctx.value) return { action: "modify", value: v, reason: "hid words from your rules in the reply" };
   });
 
   hooks.use("post_output", "secret_leak", ctx => {

@@ -15,6 +15,7 @@ import { TEMPLATES, IDEAS, loadTemplate } from "./templates.js";
 import { openPalette } from "./palette.js";
 import { CONSOLE_SHIM, STORAGE_SHIM, PICK_SHIM, packApp, makeVersions, ago } from "./preview.js";
 import { Hooks, installGuardrails, findSensitive, redact } from "./hooks.js";
+import { getRules } from "./rulesui.js";
 import { openStore } from "./db-client.js";
 import { pickSkill, skillPrompt } from "./skills.js";
 import { AI_SHIM, makeAiBridge, connectFrame } from "./aibridge.js";
@@ -69,7 +70,7 @@ const cur = () => files.find(f => f.name === active);
 // ---------------- guardrails + history ----------------
 let store = null, convId = null;
 const hooks = new Hooks(e => store?.logEvent({ ...e, conversation_id: convId }).catch(() => {}));
-installGuardrails(hooks, { actionClaims: false });   // the editor has no task/note tools
+installGuardrails(hooks, { actionClaims: false, rules: getRules });   // the editor has no task/note tools
 try { store = openStore(); } catch { store = null; }
 
 // ---------------- AI engine ----------------

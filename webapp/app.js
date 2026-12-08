@@ -1,6 +1,7 @@
 import { CreateWebWorkerMLCEngine, hasModelInCache, prebuiltAppConfig } from "https://esm.run/@mlc-ai/web-llm@0.2.89";
 import { makeTools, parseToolCalls, stripToolCalls, confirmAction, ACTION_TOOLS } from "./tools.js";
-import { Hooks, installGuardrails, findSensitive } from "./hooks.js";
+import { Hooks, installGuardrails, findSensitive, cloudSafe } from "./hooks.js";
+import { getRules, mountRules } from "./rulesui.js";
 import { openStore } from "./db-client.js";
 import { formatContext } from "./store.js";
 import { md, esc } from "./md.js";
@@ -63,7 +64,7 @@ const routeLabel = r => `via ${byId(r.provider)?.label.replace(/ \(.*\)$/, "")} 
 let store = null, dbMode = "starting";
 let chat = null, pendingSkill = null;   // { id, title, messages: [{ role, content, show, call?, dbId?, rating? }] }
 const hooks = new Hooks(e => store?.logEvent({ ...e, conversation_id: chat?.id ?? null }).catch(() => {}));
-installGuardrails(hooks);
+installGuardrails(hooks, { rules: getRules });
 const TOOL_NAMES = new Set(T.schemas.map(s => s.function.name));
 
 function defaultModel() {
@@ -264,6 +265,7 @@ async function send(text) {
       context = context ? `${context}\n\n${kctx}` : `[Context retrieved from the user's own data. Use it if relevant, ignore it otherwise.]\n${kctx}`;
       box.dataset.rag = [box.dataset.rag, `🧠 ${kctx.split("\n").length - 1} known`].filter(Boolean).join(" · ");
     }
+    if (isCloud() && context) context = cloudSafe(context, getRules());   // your documents go to a cloud AI without secrets or hidden words
     const notes = inCtx.notes.length ? `[Safety notes: ${inCtx.notes.join(" ")}]\n` : "";
     const promptFor = m => m === userMsg && (context || notes) ? `${notes}${context ? context + "\n\n[User message]\n" : ""}${m.content}` : m.content;
 
@@ -586,6 +588,7 @@ async function boot() {
   } catch (e) { console.warn("SQLite unavailable:", e); store = null; dbMode = "off"; }
   $("#dbmode").textContent = dbMode.startsWith("persistent") ? "Saved in on-device SQLite." : `History: ${dbMode}`;
   empty(); renderChats(); renderSide(); renderDocs();
+  mountRules($("#rules"));
   mountYourData($("#yourdata"), { chats: store ? chatsDoc(store) : null });
   mountSync($("#sync"), { extra: store ? { chats: chatsDoc(store) } : {}, onPulled: () => { renderChats(); renderSide(); } });
   refreshWhere();
