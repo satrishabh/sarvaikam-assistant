@@ -39,6 +39,13 @@ Signed in with your AIO account, you can ask the assistant about your apps on th
 ## 🎟️ Sarvaikam AI: Claude without a key
 Signed in with your AIO account, **Sarvaikam AI (via AIO)** shows up as a ready provider in 🔑 API keys, with no key to paste. Requests go to the AIO AI gateway (`POST /api/ai/messages`), which holds the platform's Anthropic key on the server, picks Haiku, Sonnet or Opus per request (the same strategy as above), and gives each person a daily token allowance. **Check allowance** in its card shows how much is left; it resets at midnight UTC. In Auto it comes right after your own Claude key, so your key is used first when you have one. When the allowance runs out it pauses until the reset and Auto moves on to your other keys. Only token counts are stored on AIO, never prompts or replies. The AIO admin turns it on once: see `docs/architecture/AI-GATEWAY.md` in `aio-gitops`.
 
+## ☁️ Sync with AIO
+Signed in, ⚙ Settings → **Sync with AIO** keeps a copy of your chats, memory, tasks, notes, skills, knowledge graph, the apps you built and your appearance settings in your AIO workspace (a private bucket on the AIO platform). Open Sarvaikam in another browser, sign in, and it's all there. It's off until you tick it, and Sarvaikam works the same without it.
+- **API keys never leave this browser**, and neither do sign-in tokens.
+- It syncs when the page opens, every 3 minutes, when you leave the tab, and on **Sync now**.
+- Each entry (a chat, your memory list, an app's files) is merged three ways against the last sync. A change or deletion made on one side wins. If both sides changed the same thing, both are kept, and on a direct clash this browser wins; for a chat, the longer copy wins. Two browsers saving at once can't overwrite each other: AIO refuses the older save and Sarvaikam merges again.
+- Limits are 5 MB per document and 50 MB per person. The AIO admin turns it on once: see `docs/architecture/WORKSPACES.md` in `aio-gitops`.
+
 ## 👤 Sarvaikam profile (optional sign-in)
 **👤 Sign in** (in the chat sidebar and the editor header) uses your **AIO platform account**: the Keycloak server at `profile.sarvaikam.com`, realm `aio`, the same login as the AIO portal. The browser signs in with OpenID Connect (authorization code with PKCE), so there's no client secret and no server. Tokens stay in this browser and refresh on their own. Chats, apps and API keys stay local whether or not you sign in. Settings are in [`webapp/auth.js`](webapp/auth.js).
 

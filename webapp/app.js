@@ -12,6 +12,8 @@ import { mountAccount, auth } from "./authui.js";
 import { aioTools, mergeTools } from "./aiotools.js";
 import { makeOntology, EXTRACT_SYSTEM, parseExtraction, worthExtracting } from "./ontology.js";
 import { knowledgeTools, knowledgeSummary } from "./knowtools.js";
+import { mountSync } from "./syncui.js";
+import { chatsDoc } from "./workspace.js";
 const onto = makeOntology();
 const learnOn = () => localStorage.getItem("sv.know.learn") !== "off";
 mountAccount(document.getElementById("account"), { align: "left" });
@@ -583,6 +585,7 @@ async function boot() {
   } catch (e) { console.warn("SQLite unavailable:", e); store = null; dbMode = "off"; }
   $("#dbmode").textContent = dbMode.startsWith("persistent") ? "Saved in on-device SQLite." : `History: ${dbMode}`;
   empty(); renderChats(); renderSide(); renderDocs();
+  mountSync($("#sync"), { extra: store ? { chats: chatsDoc(store) } : {}, onPulled: () => { renderChats(); renderSide(); } });
   refreshWhere();
   if (isCloud()) {
     if (cloudReady()) ensureEngine().catch(e => setStatus("Error: " + errText(e), 1));
