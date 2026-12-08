@@ -13,6 +13,7 @@ import { aioTools, mergeTools } from "./aiotools.js";
 import { makeOntology, EXTRACT_SYSTEM, parseExtraction, worthExtracting } from "./ontology.js";
 import { knowledgeTools, knowledgeSummary } from "./knowtools.js";
 import { mountSync } from "./syncui.js";
+import { mountYourData } from "./privacyui.js";
 import { chatsDoc } from "./workspace.js";
 const onto = makeOntology();
 const learnOn = () => localStorage.getItem("sv.know.learn") !== "off";
@@ -585,6 +586,7 @@ async function boot() {
   } catch (e) { console.warn("SQLite unavailable:", e); store = null; dbMode = "off"; }
   $("#dbmode").textContent = dbMode.startsWith("persistent") ? "Saved in on-device SQLite." : `History: ${dbMode}`;
   empty(); renderChats(); renderSide(); renderDocs();
+  mountYourData($("#yourdata"), { chats: store ? chatsDoc(store) : null });
   mountSync($("#sync"), { extra: store ? { chats: chatsDoc(store) } : {}, onPulled: () => { renderChats(); renderSide(); } });
   refreshWhere();
   if (isCloud()) {

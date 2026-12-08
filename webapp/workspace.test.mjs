@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { merge3, mergeValue, entryHashes, collect, apply, makeWorkspaceClient, syncAll, syncDoc, chatsDoc, hash, WorkspaceError } from "./workspace.js";
+import { merge3, mergeValue, entryHashes, collect, apply, makeWorkspaceClient, syncAll, syncDoc, chatsDoc, hash, WorkspaceError, exportBundle, eraseAio, consents, setConsent, makeMailClient, syncOn, setSyncOn } from "./workspace.js";
 
 const mem = (init = {}) => { const m = new Map(Object.entries(init)); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), key: i => [...m.keys()][i] ?? null, get length() { return m.size; }, m }; };
 
@@ -11,7 +11,8 @@ function fakeAio() {
     calls.push({ url, init });
     const name = url.split("/api/workspace")[1].slice(1), h = init.headers || {};
     const res = (status, body, etag) => ({ ok: status < 400, status, json: async () => body, headers: { get: k => k === "ETag" && etag ? `"${etag}"` : null } });
-    if (!name) return res(200, { enabled: true, usedBytes: 10, limitBytes: 100 });
+    if (!name) return res(200, { enabled: true, usedBytes: 10, limitBytes: 100, items: [...docs.keys()].map(n => ({ name: n })) });
+    if (init.method === "DELETE") { docs.delete(name); return res(204, {}); }
     const cur = docs.get(name);
     if (init.method === "PUT") {
       if (h["If-None-Match"] === "*" && cur) return res(412, { message: "exists", current: cur.v });
@@ -99,4 +100,44 @@ test("chats: conversations sync through the store, the longer copy of a chat win
   await syncDoc(aio.client, "chats", { ls, ...chatsDoc(a) });
   assert.equal(a.convs.c1.messages.length, 3);                               // both changed: the longer one
   assert.ok(a.convs.c2);
+});
+
+test("your data: export has everything but keys and tokens; erase deletes the AIO copy and stops sync", async () => {
+  const aio = fakeAio();
+  const ls = mem({ "sv.memory": '["likes tea"]', "sv.keys": '{"openai":{"key":"sk-proj-secret"}}', "sv.auth": '{"access":"tok"}', "sv.appearance": '{"mode":"dark"}' });
+  setSyncOn(true, ls); setConsent("sync", true, ls, Date.parse("2026-12-08T10:00:00Z"));
+  await syncAll(aio.client, { ls });
+  let mailForgotten = false;
+  const mail = { get: async () => ({ productMails: true, email: "a@b.in" }), forget: async () => { mailForgotten = true; } };
+  const chats = { read: async () => ({ c1: { title: "Trip", messages: [] } }) };
+  const bundle = await exportBundle({ ls, chats, client: aio.client, mail });
+  const text = JSON.stringify(bundle);
+  assert.ok(!text.includes("sk-proj-secret") && !text.includes('"access"'));
+  assert.deepEqual(bundle.browser.settingsAndData["sv.memory"], ["likes tea"]);
+  assert.equal(bundle.browser.chats.c1.title, "Trip");
+  assert.deepEqual(bundle.aio.workspace.assistant.entries["sv.memory"], ["likes tea"]);
+  assert.equal(bundle.aio.mail.email, "a@b.in");
+  assert.equal(consents(ls).sync.given, "2026-12-08T10:00:00.000Z");
+
+  const deleted = await eraseAio(aio.client, { ls, mail });
+  assert.deepEqual(deleted.sort(), ["apps", "assistant", "knowledge", "mail preferences", "settings"]);
+  assert.equal(aio.docs.size, 0);
+  assert.ok(mailForgotten);
+  assert.equal(syncOn(ls), false);
+  assert.ok(consents(ls).sync.withdrawn);
+  assert.equal(ls.getItem("sv.memory"), '["likes tea"]');                   // this browser's data stays
+});
+
+test("mail client: consent on and off, clear errors", async () => {
+  const calls = [];
+  const fetchFn = async (url, init = {}) => { calls.push({ url, init });
+    if (init.method === "DELETE") return { ok: true, status: 204 };
+    return { ok: true, status: 200, json: async () => ({ available: true, productMails: init.method === "PUT" ? JSON.parse(init.body).productMails : false }) }; };
+  const m = makeMailClient({ token: async () => "t", fetchFn });
+  assert.equal((await m.set(true)).productMails, true);
+  assert.equal(calls[0].url, "https://app.sarvaikam.com/api/mail/preferences");
+  assert.equal(calls[0].init.headers.Authorization, "Bearer t");
+  assert.equal(await m.forget(), null);
+  const off = makeMailClient({ token: async () => "t", fetchFn: async () => ({ ok: false, status: 404, json: async () => ({}) }) });
+  await assert.rejects(off.get(), /isn't set up/);
 });

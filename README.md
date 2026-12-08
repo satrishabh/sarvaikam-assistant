@@ -53,6 +53,16 @@ Signed in, ⚙ Settings → **Sync with AIO** keeps a copy of your chats, memory
 - Each entry (a chat, your memory list, an app's files) is merged three ways against the last sync. A change or deletion made on one side wins. If both sides changed the same thing, both are kept, and on a direct clash this browser wins; for a chat, the longer copy wins. Two browsers saving at once can't overwrite each other: AIO refuses the older save and Sarvaikam merges again.
 - Limits are 5 MB per document and 50 MB per person. The AIO admin turns it on once: see `docs/architecture/WORKSPACES.md` in `aio-gitops`.
 
+## 🔒 Privacy and your data (DPDP Act 2023)
+[`privacy.html`](webapp/privacy.html) explains what stays in the browser, what goes where, why, how long it's kept, and your rights. It's linked from the sign-in menu and Settings. Anything shared beyond the provider you chat with is **opt-in**:
+- **Sync with AIO** and **product emails** each show a plain notice (what, where, why, how long) before you agree. The time and the notice version are recorded locally in `sv.consent`, and withdrawing is a single click.
+- Turning sync off offers to delete the AIO copy.
+
+⚙ Settings → **Privacy & your data**:
+- **Download my data**: a JSON file of everything in this browser (except API keys and sign-in tokens), plus your AIO copy and your email choice when you're signed in.
+- **Delete my data on AIO**: deletes every workspace document and your email choice, and turns sync off.
+- **Clear my data**: wipes this browser.
+
 ## 👤 Sarvaikam profile (optional sign-in)
 **👤 Sign in** (in the chat sidebar and the editor header) uses your **AIO platform account**: the Keycloak server at `profile.sarvaikam.com`, realm `aio`, the same login as the AIO portal. The browser signs in with OpenID Connect (authorization code with PKCE), so there's no client secret and no server. Tokens stay in this browser and refresh on their own. Chats, apps and API keys stay local whether or not you sign in. Settings are in [`webapp/auth.js`](webapp/auth.js).
 

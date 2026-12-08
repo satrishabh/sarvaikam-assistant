@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="./appearance.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sarvaikam: privacy notice</title>
+<style>
+  :root { --bg:#f5f5f7; --panel:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#e5e5e2; --accent:#0071e3; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161618; --panel:#1c1c1e; --ink:#f5f5f7; --muted:#98989d; --line:#2e2e31; --accent:#0a84ff; } }
+  body { margin: 0; font: 16px/1.6 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; }
+  a { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 12px; overflow: hidden; font-size: 14.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; }
+  .scroll { overflow-x: auto; }
+</style>
+<link rel=stylesheet href=./design.css>
+</head>
+<body>
+<main>
+  <p><a href="./">← Back to Sarvaikam</a></p>
+  <h1>Privacy notice</h1>
+  <p class="muted">Version 2026-12-08 · Under India's Digital Personal Data Protection Act, 2023 (DPDP Act)</p>
+
+  <p>Sarvaikam is an AI assistant that runs in your browser. Most of it needs <b>no account and sends nothing to us</b>.
+  This notice explains what data is involved, where it goes, why, how long it's kept, and what you can do about it.</p>
+
+  <h2>1. What stays in your browser</h2>
+  <p>Your chats, memory, tasks, notes, skills, knowledge graph, the apps you build, settings and <b>API keys</b> are kept
+  in this browser's storage. We never see them. "⚙ Settings → Clear my data" deletes them.</p>
+
+  <h2>2. What leaves your browser, and why</h2>
+  <div class="scroll"><table>
+    <tr><th>When</th><th>What is sent</th><th>To whom</th><th>Purpose</th></tr>
+    <tr><td>You chat using your own API key</td><td>Your message, the conversation so far, and notes or memory relevant to it</td>
+      <td>The AI provider you chose (for example Anthropic, OpenAI or Google), directly from your browser</td><td>To get an answer. Their own privacy terms apply.</td></tr>
+    <tr><td>You chat with the on-device model</td><td>Nothing</td><td>-</td><td>The model runs on your device.</td></tr>
+    <tr><td>You sign in (optional)</td><td>Name, email address and sign-in details</td><td>Sarvaikam's sign-in service (profile.sarvaikam.com)</td><td>To identify you to the AIO platform. Needed for the features below.</td></tr>
+    <tr><td>You use <b>Sarvaikam AI</b> (signed in)</td><td>Your message and the conversation so far</td><td>The AIO platform, which passes them to Anthropic (Claude)</td>
+      <td>To answer you. AIO stores only <b>how many tokens</b> you used each day, to enforce the daily allowance, not what you wrote.</td></tr>
+    <tr><td>You turn on <b>Sync with AIO</b> (consent)</td><td>Copies of your chats, memory, tasks, notes, skills, knowledge graph, apps and appearance settings. <b>Never API keys.</b></td>
+      <td>Your private workspace on the AIO platform (object storage on the cloud infrastructure that runs AIO)</td><td>So your work follows you to other browsers.</td></tr>
+    <tr><td>You turn on <b>product emails</b> (consent)</td><td>Your email address</td><td>The AIO platform and our email provider</td><td>To tell you when you have used most or all of your daily allowance.</td></tr>
+    <tr><td>You ask about your AIO projects</td><td>Your question; the answer includes your project and build information</td><td>The AIO platform, with your own sign-in</td><td>To show you what the AIO portal would show you.</td></tr>
+  </table></div>
+
+  <h2>3. Consent</h2>
+  <p>Sync and product emails are <b>off until you turn them on</b>. Sarvaikam shows what will be shared before you agree, and records when you agreed.
+  You can withdraw at any time in ⚙ Settings, or through the unsubscribe link in any email. Withdrawing is as easy as agreeing,
+  and it doesn't affect anything done before.</p>
+
+  <h2>4. How long data is kept</h2>
+  <ul>
+    <li>In your browser: until you delete it.</li>
+    <li>Your AIO workspace copy: until you delete it (⚙ Settings → Your data → Delete my data on AIO).</li>
+    <li>Daily usage counts: kept so the allowance can be enforced and abuse prevented, then removed when no longer needed for that.</li>
+    <li>Email address for product emails: only while that consent is on. It is deleted when you withdraw.</li>
+  </ul>
+
+  <h2>5. Your rights</h2>
+  <p>You can <b>see and download</b> your data (⚙ Settings → Your data → Download my data), <b>correct</b> it, <b>erase</b> it
+  (Clear my data, and Delete my data on AIO), <b>withdraw consent</b>, and <b>nominate</b> someone to act for you. You can also complain to us, and then to the
+  Data Protection Board of India.</p>
+
+  <h2>6. Contact and grievances</h2>
+  <p>Write to <a href="mailto:privacy@sarvaikam.com">privacy@sarvaikam.com</a> for questions, requests or complaints about your data.</p>
+
+  <h2>7. Children</h2>
+  <p>Sarvaikam is not meant for children under 18. Don't sign in or turn on sync or emails for a child without a parent or guardian's verifiable consent.</p>
+
+  <p class="muted">If this notice changes in a way that affects what we do with your data, Sarvaikam will ask for your consent again before continuing.</p>
+</main>
+</body>
+</html>

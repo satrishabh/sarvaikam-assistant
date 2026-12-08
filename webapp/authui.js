@@ -32,9 +32,10 @@ export async function mountAccount(el, { align = "right", onChange = () => {} } 
       ${error ? `<div class="err">${esc(error)}</div>` : ""}
       ${u ? `<div class="who"><b>${esc(u.name)}</b>${esc(u.email || u.username)}</div>
         <a href="${esc(auth.accountUrl())}" target="_blank" rel="noopener">⚙️ Manage profile ↗</a>
+        <a href="./privacy.html">🔒 Privacy notice</a>
         <button data-out>↩ Sign out</button>`
       : `<button data-in>🔐 Sign in</button><button data-reg>✨ Create a profile</button>
-        <div class="who" style="border:0;margin:0">Optional. Signing in with AIO also unlocks <b>Sarvaikam AI</b> (Claude, no key, daily allowance). Your chats, apps and API keys stay in this browser either way.</div>`}
+        <div class="who" style="border:0;margin:0">Optional. Signing in with AIO also unlocks <b>Sarvaikam AI</b> (Claude, no key, daily allowance). Your chats, apps and API keys stay in this browser either way. <a href="./privacy.html" style="display:inline;padding:0;color:var(--accent)">Privacy notice</a></div>`}
     </div></details>`;
     const go = async fn => { try { await fn(); } catch (e) { error = `Couldn't reach profile.sarvaikam.com: ${e.message}`; render(); el.querySelector("details").open = true; } };
     el.querySelector("[data-in]")?.addEventListener("click", () => go(() => auth.signIn()));

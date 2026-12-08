@@ -98,7 +98,7 @@ export function makeWorkspaceClient({ token, base = "https://app.sarvaikam.com",
     let r;
     try { r = await fetchFn(`${base}/api/workspace${path}`, { ...init, headers: { Authorization: `Bearer ${t}`, ...(init.headers || {}) } }); }
     catch (e) { throw new WorkspaceError(0, `Couldn't reach AIO (${e.message}).`); }
-    if (r.ok || r.status === 404 && init.method !== "PUT" && path) return r;
+    if (r.ok || r.status === 404 && init.method !== "PUT" && path) return r;   // a missing document is not an error
     const j = await r.json().catch(() => ({}));
     throw new WorkspaceError(r.status, r.status === 401 ? "Your sign-in has expired. Sign in again (👤)." : j.message || `AIO error ${r.status}`, j.current);
   };
@@ -109,6 +109,7 @@ export function makeWorkspaceClient({ token, base = "https://app.sarvaikam.com",
       if (r.status === 404) return null;
       return { data: await r.json(), version: (r.headers.get("ETag") || "").replace(/^W\//, "").replace(/"/g, "") };
     },
+    async remove(name) { await call(`/${name}`, { method: "DELETE" }); },
     async put(name, data, version) {
       const r = await call(`/${name}`, { method: "PUT", body: JSON.stringify(data),
         headers: { "Content-Type": "application/json", ...(version ? { "If-Match": `"${version}"` } : { "If-None-Match": "*" }) } });
@@ -180,5 +181,64 @@ export function chatsDoc(store, { limit = 500 } = {}) {
     },
     // Both browsers added to one chat: keep the longer one (messages are append-only).
     mergeEntry: (mine, theirs) => (theirs.messages?.length || 0) > (mine.messages?.length || 0) ? theirs : mine,
+  };
+}
+
+// ---------------- your data (DPDP Act 2023: access, erasure, withdrawal) ----------------
+const CONSENT = "sv.consent";
+export const consents = (ls = globalThis.localStorage) => { try { return JSON.parse(ls.getItem(CONSENT) || "{}"); } catch { return {}; } };
+/** Record (or with `false`, withdraw) consent for a purpose, with the time and the notice version shown. */
+export function setConsent(purpose, given, ls = globalThis.localStorage, now = Date.now()) {
+  const c = consents(ls);
+  c[purpose] = given ? { given: new Date(now).toISOString(), notice: NOTICE_VERSION } : { withdrawn: new Date(now).toISOString() };
+  ls.setItem(CONSENT, JSON.stringify(c));
+}
+export const NOTICE_VERSION = "2026-12-08";
+
+/** Everything Sarvaikam keeps about you in this browser (minus API keys and sign-in tokens), plus your AIO copy. */
+export async function exportBundle({ ls = globalThis.localStorage, chats = null, client = null, mail = null, now = Date.now() } = {}) {
+  const local = {};
+  for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k.startsWith("sv.") && !NEVER.some(re => re.test(k))) local[k] = parse(ls.getItem(k)); }
+  const out = { exported: new Date(now).toISOString(), notice: NOTICE_VERSION, browser: { settingsAndData: local, ...(chats ? { chats: await chats.read() } : {}) } };
+  if (client) {
+    const aio = { workspace: {}, usage: null, mail: null };
+    try {
+      const s = await client.summary();
+      aio.usage = { usedBytes: s.usedBytes, limitBytes: s.limitBytes };
+      for (const it of s.items || []) aio.workspace[it.name] = (await client.get(it.name))?.data ?? null;
+    } catch (e) { aio.error = e.message; }
+    if (mail) aio.mail = await mail.get().catch(e => ({ error: e.message }));
+    out.aio = aio;
+  }
+  return out;
+}
+
+/** Delete your copy on AIO (every workspace document and your mail choice) and stop syncing. Returns what was deleted. */
+export async function eraseAio(client, { ls = globalThis.localStorage, mail = null } = {}) {
+  const deleted = [];
+  const s = await client.summary();
+  for (const it of s.items || []) { await client.remove(it.name); deleted.push(it.name); }
+  if (mail) { await mail.forget(); deleted.push("mail preferences"); }
+  setSyncOn(false, ls); ls.removeItem(META);
+  setConsent("sync", false, ls); if (mail) setConsent("productMail", false, ls);
+  return deleted;
+}
+
+/** The signed-in user's product-mail choice on AIO (/api/mail/preferences). */
+export function makeMailClient({ token, base = "https://app.sarvaikam.com", fetchFn = globalThis.fetch?.bind(globalThis) }) {
+  const call = async (init = {}) => {
+    const t = await token();
+    if (!t) throw new WorkspaceError(401, "Sign in (👤) first.");
+    const r = await fetchFn(`${base}/api/mail/preferences`, { ...init, headers: { Authorization: `Bearer ${t}`, ...(init.headers || {}) } })
+      .catch(e => { throw new WorkspaceError(0, `Couldn't reach AIO (${e.message}).`); });
+    if (r.status === 204) return null;
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new WorkspaceError(r.status, j.message || (r.status === 404 ? "Email isn't set up on AIO yet." : `AIO error ${r.status}`));
+    return j;
+  };
+  return {
+    get: () => call(),
+    set: productMails => call({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ productMails }) }),
+    forget: () => call({ method: "DELETE" }),
   };
 }
