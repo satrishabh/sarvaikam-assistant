@@ -2,8 +2,8 @@
 
 **Your AI assistant and coding copilot, in the browser. Bring a key from any provider, or run fully on-device.**
 
-**💬 Assistant:** https://satrishabh.github.io/sarvaikam-assistant/ ·
-**⌨️ Code editor:** https://satrishabh.github.io/sarvaikam-assistant/code.html
+**💬 Assistant:** https://ai.sarvaikam.com/ ·
+**⌨️ Code editor:** https://ai.sarvaikam.com/code.html
 
 No install, no sign-up, no server of ours: the page talks straight to the AI provider you choose, and
 your chats, notes, tasks, memory and code stay in your browser.
@@ -39,6 +39,13 @@ Signed in with your AIO account, you can ask the assistant about your apps on th
 ## 🎟️ Sarvaikam AI: Claude without a key
 Signed in with your AIO account, **Sarvaikam AI (via AIO)** shows up as a ready provider in 🔑 API keys, with no key to paste. Requests go to the AIO AI gateway (`POST /api/ai/messages`), which holds the platform's Anthropic key on the server, picks Haiku, Sonnet or Opus per request (the same strategy as above), and gives each person a daily token allowance. **Check allowance** in its card shows how much is left; it resets at midnight UTC. In Auto it comes right after your own Claude key, so your key is used first when you have one. When the allowance runs out it pauses until the reset and Auto moves on to your other keys. Only token counts are stored on AIO, never prompts or replies. The AIO admin turns it on once: see `docs/architecture/AI-GATEWAY.md` in `aio-gitops`.
 
+## 🌐 Where it runs
+The main address is **https://ai.sarvaikam.com**, served from the AIO Oracle core. The same `webapp/` is also published to GitHub Pages. Each push to `main` runs the tests, then:
+- publishes to GitHub Pages;
+- builds the image `ghcr.io/satrishabh/sarvaikam-assistant` with nginx, non-root, for amd64 and arm64. It checks the image (headers, MIME types, no test files) before pushing it. The job summary prints the digest line for `aio-gitops` `ops/oracle/images.lock`.
+
+The cluster setup (Deployment, Service and the `ai.sarvaikam.com` route) is in `aio-gitops` `ops/oracle/sarvaikam-ai.yaml` and `routes.yaml`. Everything still runs in the browser: the server only serves files.
+
 ## ☁️ Sync with AIO
 Signed in, ⚙ Settings → **Sync with AIO** keeps a copy of your chats, memory, tasks, notes, skills, knowledge graph, the apps you built and your appearance settings in your AIO workspace (a private bucket on the AIO platform). Open Sarvaikam in another browser, sign in, and it's all there. It's off until you tick it, and Sarvaikam works the same without it.
 - **API keys never leave this browser**, and neither do sign-in tokens.
@@ -51,8 +58,8 @@ Signed in, ⚙ Settings → **Sync with AIO** keeps a copy of your chats, memory
 
 Keycloak setup, needed once. The quickest way: in the `aio` realm go to Clients → **Import client** and upload [`deploy/keycloak-client-sarvaikam-assistant.json`](deploy/keycloak-client-sarvaikam-assistant.json). To set it up by hand instead (Clients → Create client):
 - Client ID `sarvaikam-assistant`, OpenID Connect, **Client authentication: Off** (public client), Standard flow **on**, Direct access grants off.
-- Valid redirect URIs: `https://satrishabh.github.io/sarvaikam-assistant/*` (add `http://localhost:8765/*` for local testing).
-- Valid post logout redirect URIs: the same. Web origins: `https://satrishabh.github.io`.
+- Valid redirect URIs: `https://ai.sarvaikam.com/*` and `https://satrishabh.github.io/sarvaikam-assistant/*` (add `http://localhost:8765/*` for local testing).
+- Valid post logout redirect URIs: the same. Web origins: `https://ai.sarvaikam.com` and `https://satrishabh.github.io`.
 - Advanced → Proof Key for Code Exchange Code Challenge Method: `S256`.
 - To offer **Create a profile**, turn on Realm settings → Login → User registration.
 

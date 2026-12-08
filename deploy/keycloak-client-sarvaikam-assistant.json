@@ -1,7 +1,7 @@
 {
   "clientId": "sarvaikam-assistant",
   "name": "Sarvaikam assistant (web app)",
-  "description": "Sign-in for https://satrishabh.github.io/sarvaikam-assistant/ (OIDC authorization code + PKCE, public client). Import into realm 'aio'. Access tokens carry audience aio-platform so the AIO API accepts them (AIO docs/architecture/API-TOKENS.md).",
+  "description": "Sign-in for https://ai.sarvaikam.com/ (and the old https://satrishabh.github.io/sarvaikam-assistant/ while it redirects). OIDC authorization code + PKCE, public client. Import into realm 'aio'. Access tokens carry audience aio-platform so the AIO API accepts them (AIO docs/architecture/API-TOKENS.md).",
   "protocol": "openid-connect",
   "enabled": true,
   "publicClient": true,
@@ -10,17 +10,19 @@
   "directAccessGrantsEnabled": false,
   "serviceAccountsEnabled": false,
   "frontchannelLogout": true,
-  "rootUrl": "https://satrishabh.github.io/sarvaikam-assistant/",
-  "baseUrl": "https://satrishabh.github.io/sarvaikam-assistant/",
+  "rootUrl": "https://ai.sarvaikam.com/",
+  "baseUrl": "https://ai.sarvaikam.com/",
   "redirectUris": [
+    "https://ai.sarvaikam.com/*",
     "https://satrishabh.github.io/sarvaikam-assistant/*"
   ],
   "webOrigins": [
+    "https://ai.sarvaikam.com",
     "https://satrishabh.github.io"
   ],
   "attributes": {
     "pkce.code.challenge.method": "S256",
-    "post.logout.redirect.uris": "https://satrishabh.github.io/sarvaikam-assistant/*"
+    "post.logout.redirect.uris": "https://ai.sarvaikam.com/*##https://satrishabh.github.io/sarvaikam-assistant/*"
   },
   "fullScopeAllowed": true,
   "protocolMappers": [
