@@ -1,7 +1,10 @@
 // "👤 Sign in" button (Sarvaikam profile), shared by the chat and the code editor.
 import { makeAuth } from "./auth.js";
+import { connectPlatform, clearCooldown } from "./providers.js";
 
 export const auth = makeAuth();
+// "Sarvaikam AI (via AIO)" needs no key: it uses this sign-in.
+connectPlatform({ token: () => auth.accessToken(), signedIn: () => !!auth.user() });
 
 const CSS = `
 .acct { position: relative; display: inline-block; font-size: 13px; }
@@ -21,7 +24,7 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 export async function mountAccount(el, { align = "right", onChange = () => {} } = {}) {
   if (!document.getElementById("acct-css")) document.head.append(Object.assign(document.createElement("style"), { id: "acct-css", textContent: CSS }));
   let error = "";
-  try { if (await auth.handleRedirect()) onChange(auth.user()); }
+  try { if (await auth.handleRedirect()) { clearCooldown("sarvaikam"); onChange(auth.user()); } }
   catch (e) { error = `Sign-in didn't finish: ${e.message}`; }
   const render = () => {
     const u = auth.user();
@@ -31,7 +34,7 @@ export async function mountAccount(el, { align = "right", onChange = () => {} } 
         <a href="${esc(auth.accountUrl())}" target="_blank" rel="noopener">⚙️ Manage profile ↗</a>
         <button data-out>↩ Sign out</button>`
       : `<button data-in>🔐 Sign in</button><button data-reg>✨ Create a profile</button>
-        <div class="who" style="border:0;margin:0">Optional. Your chats, apps and API keys stay in this browser either way.</div>`}
+        <div class="who" style="border:0;margin:0">Optional. Signing in with AIO also unlocks <b>Sarvaikam AI</b> (Claude, no key, daily allowance). Your chats, apps and API keys stay in this browser either way.</div>`}
     </div></details>`;
     const go = async fn => { try { await fn(); } catch (e) { error = `Couldn't reach profile.sarvaikam.com: ${e.message}`; render(); el.querySelector("details").open = true; } };
     el.querySelector("[data-in]")?.addEventListener("click", () => go(() => auth.signIn()));

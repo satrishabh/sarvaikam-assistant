@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test webapp/tools.test.mjs webapp/hooks.test.mjs webapp/store.test.mjs webapp/providers.test.mjs webapp/codeutil.test.mjs webapp/skills.test.mjs webapp/templates.test.mjs webapp/preview.test.mjs webapp/aibridge.test.mjs webapp/auth.test.mjs webapp/datautil.test.mjs webapp/ontology.test.mjs webapp/knowtools.test.mjs webapp/aiotools.test.mjs webapp/modelstrategy.test.mjs
+      - run: node --test webapp/tools.test.mjs webapp/hooks.test.mjs webapp/store.test.mjs webapp/providers.test.mjs webapp/codeutil.test.mjs webapp/skills.test.mjs webapp/templates.test.mjs webapp/preview.test.mjs webapp/aibridge.test.mjs webapp/auth.test.mjs webapp/datautil.test.mjs webapp/ontology.test.mjs webapp/knowtools.test.mjs webapp/aiotools.test.mjs webapp/modelstrategy.test.mjs webapp/aiogateway.test.mjs
 
   deploy:
     needs: test

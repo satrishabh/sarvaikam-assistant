@@ -1,6 +1,6 @@
 // "🔑 API keys" dialog shared by the chat and the code editor: paste any key (the provider is
 // detected), set models per task, test, and order providers for Auto.
-import { PROVIDERS, byId, detectProvider, makeKeyStore, listModels, modelFor, coolingDown, clearCooldown } from "./providers.js";
+import { PROVIDERS, byId, detectProvider, makeKeyStore, listModels, modelFor, coolingDown, clearCooldown, aioUsage } from "./providers.js";
 
 export const keys = makeKeyStore();
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -74,6 +74,15 @@ function render(focus) {
 }
 
 function card(p, isReady, open) {
+  if (p.keyless) {
+    const cool = coolingDown(p.id), dot = isReady ? (cool ? "warn" : "on") : "";
+    const status = isReady ? (cool ? `paused (${cool.why}) until ${new Date(cool.until).toLocaleTimeString()}` : "ready") : "sign in to use";
+    return `<details class="prov" data-id="${p.id}" ${open ? "open" : ""}><summary><span class="dot ${dot}"></span><span class="name">${esc(p.label)}</span>
+      <span class="status">${status}</span><button class="mv" data-mv="-1" title="Higher priority">↑</button><button class="mv" data-mv="1" title="Lower priority">↓</button></summary>
+    <div class="msg"></div>
+    <div class="row">${isReady ? `<button data-test>Check allowance</button>` : ""}<span class="status" style="align-self:center">${esc(p.steps)}</span></div>
+  </details>`;
+  }
   const cfg = keys.get(p.id) || {}, cool = coolingDown(p.id);
   const dot = isReady ? (cool ? "warn" : "on") : "";
   const status = isReady ? (cool ? `paused (${cool.why}) until ${new Date(cool.until).toLocaleTimeString()}` : "ready") : cfg.key ? "needs details" : "not set";
@@ -101,7 +110,7 @@ function wire(el) {
     keys.set(id, patch); onChange();
   };
   el.querySelectorAll("input").forEach(i => i.onchange = save);
-  el.querySelector("[data-test]").onclick = e => { e.preventDefault(); save(); test(id); };
+  el.querySelector("[data-test]")?.addEventListener("click", e => { e.preventDefault(); if (!byId(id).keyless) save(); test(id); });
   el.querySelector("[data-rm]")?.addEventListener("click", e => { e.preventDefault(); keys.remove(id); clearCooldown(id); render(); onChange(); });
   el.querySelectorAll("[data-mv]").forEach(b => b.onclick = e => {
     e.preventDefault(); e.stopPropagation();
@@ -115,6 +124,15 @@ function wire(el) {
 export async function test(id) {
   const el = dlg?.querySelector(`.prov[data-id="${id}"] .msg`);
   const say = (t, cls) => { if (el) { el.textContent = t; el.className = "msg " + cls; } };
+  if (byId(id).keyless) {
+    say("Checking…", "");
+    try {
+      const u = await aioUsage();
+      if (!u.enabled) return say("✗ Sarvaikam AI isn't turned on for AIO yet.", "err");
+      say(`✓ ${u.remaining.toLocaleString()} of ${u.limit.toLocaleString()} tokens left today (resets ${new Date(u.resetsAt).toLocaleTimeString()}).`, "ok");
+    } catch (e) { say("✗ " + (e.message || e), "err"); }
+    return;
+  }
   const cfg = keys.get(id);
   if (!cfg) return;
   say("Checking…", "");

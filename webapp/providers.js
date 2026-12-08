@@ -11,6 +11,9 @@ export const HF_TOKEN_PAGE = "https://huggingface.co/settings/tokens/new?ownUser
 // `prefer` patterns pick a model from the provider's live /models list when the user hasn't
 // chosen one; `def` is used until that list is fetched.
 export const PROVIDERS = [
+  { id: "sarvaikam", label: "Sarvaikam AI (via AIO)", kind: "aio", keyless: true, base: "https://app.sarvaikam.com",
+    steps: "No key needed: sign in (👤) with your AIO account. Claude with a daily allowance; the model is picked per request.",
+    def: { chat: "auto", code: "auto", fast: "auto" } },
   { id: "anthropic", label: "Anthropic (Claude)", kind: "anthropic", hint: "sk-ant-…",
     keyUrl: "https://platform.claude.com/settings/keys", steps: "Sign in → API keys → Create key. Paid, best for code.",
     def: { chat: "claude-opus-5-5", code: "claude-opus-5-5", fast: "claude-opus-5-5" },
@@ -66,10 +69,10 @@ export const byId = id => PROVIDERS.find(p => p.id === id);
 
 // Auto's default order per task, used until the user reorders providers themselves.
 export const DEFAULT_RANK = {
-  chat: ["anthropic", "openai", "gemini", "azure", "bedrock", "openrouter", "deepseek", "mistral", "groq", "together", "huggingface", "custom"],
-  code: ["anthropic", "openai", "gemini", "mistral", "deepseek", "azure", "bedrock", "openrouter", "together", "huggingface", "groq", "custom"],
-  vision: ["anthropic", "openai", "gemini", "openrouter", "azure", "bedrock", "mistral", "groq", "together", "huggingface", "custom"],   // reads screenshots and sketches
-  fast: ["anthropic", "groq", "mistral", "gemini", "openai", "deepseek", "together", "huggingface", "openrouter", "azure", "bedrock", "custom"],
+  chat: ["anthropic", "sarvaikam", "openai", "gemini", "azure", "bedrock", "openrouter", "deepseek", "mistral", "groq", "together", "huggingface", "custom"],
+  code: ["anthropic", "sarvaikam", "openai", "gemini", "mistral", "deepseek", "azure", "bedrock", "openrouter", "together", "huggingface", "groq", "custom"],
+  vision: ["anthropic", "sarvaikam", "openai", "gemini", "openrouter", "azure", "bedrock", "mistral", "groq", "together", "huggingface", "custom"],   // reads screenshots and sketches
+  fast: ["anthropic", "sarvaikam", "groq", "mistral", "gemini", "openai", "deepseek", "together", "huggingface", "openrouter", "azure", "bedrock", "custom"],
 };
 
 /** Guess which provider a pasted key belongs to. */
@@ -90,6 +93,11 @@ export function detectProvider(key) {
   return null;
 }
 
+// ---------------- platform sign-in (keyless providers) ----------------
+// The page connects this to its sign-in (authui.js), so this module needn't know about Keycloak.
+const platform = { token: async () => null, signedIn: () => false, onAllowance: () => {} };
+export function connectPlatform(hooks) { Object.assign(platform, hooks); }
+
 // ---------------- key store (localStorage, this browser only) ----------------
 export function makeKeyStore(ls = globalThis.localStorage) {
   const read = () => { try { return JSON.parse(ls.getItem("sv.keys") || "{}"); } catch { return {}; } };
@@ -101,7 +109,8 @@ export function makeKeyStore(ls = globalThis.localStorage) {
     get: id => read()[id] || null,
     set(id, patch) { const v = read(); v[id] = { ...(v[id] || {}), ...patch }; write(v); clearCooldown(id, ls); },
     remove(id) { const v = read(); delete v[id]; write(v); },
-    ready(id) { const c = read()[id]; const p = byId(id); if (!c || !p) return false;
+    ready(id) { const p = byId(id); if (p?.keyless) return !!platform.signedIn();
+      const c = read()[id]; if (!c || !p) return false;
       if (!c.key && !p.keyOptional) return false;
       return (p.fields || []).every(f => c[f.k]) && (p.id !== "azure" || !!c.models?.chat); },
     configured() { return PROVIDERS.map(p => p.id).filter(id => this.ready(id)); },
@@ -272,7 +281,52 @@ async function* bedrockStream(p, cfg, model, req, fetchFn) {
   if (text) yield chunk(text);
 }
 
-const ADAPTERS = { openai: openaiStream, anthropic: anthropicStream, bedrock: bedrockStream };
+// Sarvaikam AI: Claude through the AIO gateway with the user's AIO sign-in. The platform's key
+// stays on the server, which also picks the model (same strategy as modelstrategy.js) and caps use per day.
+const untilUtcMidnight = (now = Date.now()) => { const d = new Date(now); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - now; };
+export function aioError(id, status, msg = "") {
+  const e = new ProviderError(id, status === 404 ? 503 : status, msg);
+  const say = t => { e.message = `Sarvaikam AI: ${t}`; };
+  if (status === 401) { say("your sign-in has expired. Sign in again (👤)."); e.coolMs = 60e3; }
+  else if (status === 403) { say(msg || "your AIO account can't use it."); e.coolMs = 6 * 3600e3; }
+  else if (status === 404) { say("it isn't turned on for AIO yet."); e.why = "down"; e.coolMs = 3600e3; }
+  else if (status === 429 && /allowance/i.test(msg)) { say(msg); e.why = "credit"; e.coolMs = untilUtcMidnight(); }
+  else if (msg) say(msg);
+  return e;
+}
+
+/** Remaining daily allowance: {enabled, used, limit, remaining, resetsAt}. */
+export async function aioUsage(fetchFn = globalThis.fetch?.bind(globalThis), id = "sarvaikam") {
+  const token = await platform.token();
+  if (!token) throw aioError(id, 401);
+  const r = await fetchFn(`${byId(id).base}/api/ai/usage`, { headers: { Authorization: `Bearer ${token}` } }).catch(e => { throw new ProviderError(id, 0, e.message); });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw aioError(id, r.status, j.message);
+  platform.onAllowance(j);
+  return j;
+}
+
+async function* aioStream(p, cfg, model, req, fetchFn) {
+  const token = await platform.token();
+  if (!token) throw aioError(p.id, 401);
+  const { system, messages } = splitSystem(req.messages);
+  let r;
+  try {
+    r = await fetchFn(`${p.base}/api/ai/messages`, {
+      method: "POST", signal: req.signal, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ task: req.task, system: system || null, messages: messages.map(m => ({ role: m.role, content: toAnthropicContent(m.content) })), maxTokens: req.max_tokens }),
+    });
+  } catch (e) { if (req.signal?.aborted) throw e; throw new ProviderError(p.id, 0, e.message); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw aioError(p.id, r.status, j.message);
+  if (j.allowance) platform.onAllowance(j.allowance);
+  let text = String(j.text ?? "");
+  for (const s of (req.stop || []).filter(s => s.trim())) { const at = text.indexOf(s); if (at >= 0) text = text.slice(0, at); }   // the gateway doesn't take stop sequences
+  const tier = j.tier ? j.tier[0].toUpperCase() + j.tier.slice(1) : "";
+  yield { ...chunk(text), route: { ...(j.model ? { model: j.model } : {}), ...(j.why ? { why: tier ? `${tier}: ${j.why}` : j.why } : {}) } };
+}
+
+const ADAPTERS = { openai: openaiStream, anthropic: anthropicStream, bedrock: bedrockStream, aio: aioStream };
 
 /** Which model a provider uses for a task: the user's pick, else the best match in its live list, else the default. */
 /**
@@ -301,6 +355,7 @@ export function modelFor(id, cfg, task = "chat") {
 /** Fetch a provider's model list (free: no tokens used). Returns ids, or throws ProviderError. */
 export async function listModels(id, cfg, fetchFn = globalThis.fetch?.bind(globalThis)) {
   const p = byId(id);
+  if (p.kind === "aio") return [];
   if (p.kind === "bedrock" || p.id === "azure") return p.models || [];
   if (p.kind === "anthropic") {
     const r = await fetchFn("https://api.anthropic.com/v1/models?limit=100", { headers: {
@@ -353,13 +408,13 @@ export function createAutoEngine({ keys, only = null, ls = globalThis.localStora
           const it = createProviderEngine(id, cfg, { fetchFn, task }).chat.completions.create({ ...req, model, effort: req.effort || pick.effort });
           const iter = (await it)[Symbol.asyncIterator]();
           const first = await iter.next();                // fail over only before any text arrives
-          engine.lastRoute = { provider: id, model, ...(pick.why ? { why: pick.why } : {}) }; onRoute(engine.lastRoute);
+          engine.lastRoute = { provider: id, model, ...(pick.why ? { why: pick.why } : {}), ...(first.value?.route || {}) }; onRoute(engine.lastRoute);
           clearCooldown(id, ls);
           return (async function* () { if (!first.done) yield first.value; for (let n = await iter.next(); !n.done; n = await iter.next()) yield n.value; })();
         } catch (e) {
           if (req.signal?.aborted) throw e;
           const pe = e instanceof ProviderError ? e : new ProviderError(id, 0, e?.message);
-          if (pe.why !== "bad") setCooldown(id, pe.why, ls);
+          if (pe.why !== "bad") setCooldown(id, pe.why, ls, pe.coolMs);
           errors.push(pe);
         }
       }
