@@ -129,7 +129,8 @@ export async function test(id) {
     try {
       const u = await aioUsage();
       if (!u.enabled) return say("✗ Sarvaikam AI isn't turned on for AIO yet.", "err");
-      say(`✓ ${u.remaining.toLocaleString()} of ${u.limit.toLocaleString()} tokens left today (resets ${new Date(u.resetsAt).toLocaleTimeString()}).`, "ok");
+      const when = new Date(u.resetsAt), soon = when - Date.now() < 86400e3;
+      say(`✓ ${u.remaining.toLocaleString()} of ${u.limit.toLocaleString()} tokens left ${u.period === "week" ? "this week" : u.period === "day" ? "today" : `in this ${String(u.period).replace("h", "-hour")} window`} (frees up ${soon ? "at " + when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "on " + when.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}).`, "ok");
     } catch (e) { say("✗ " + (e.message || e), "err"); }
     return;
   }

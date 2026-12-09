@@ -42,7 +42,7 @@
     <tr><td>You chat with the on-device model</td><td>Nothing</td><td>-</td><td>The model runs on your device.</td></tr>
     <tr><td>You sign in (optional)</td><td>Name, email address and sign-in details</td><td>Sarvaikam's sign-in service (profile.sarvaikam.com)</td><td>To identify you to the AIO platform. Needed for the features below.</td></tr>
     <tr><td>You use <b>Sarvaikam AI</b> (signed in)</td><td>Your message and the conversation so far</td><td>The AIO platform, which passes them to Anthropic (Claude)</td>
-      <td>To answer you. AIO stores only <b>how many tokens</b> you used each day, to enforce the daily allowance, not what you wrote.</td></tr>
+      <td>To answer you. AIO stores only <b>how many tokens</b> each request used and when, to enforce the usage limits (per 5 hours and per week), not what you wrote.</td></tr>
     <tr><td>You turn on <b>Sync with AIO</b> (consent)</td><td>Copies of your chats, memory, tasks, notes, skills, knowledge graph, apps and appearance settings. <b>Never API keys.</b></td>
       <td>Your private workspace on the AIO platform (object storage on the cloud infrastructure that runs AIO)</td><td>So your work follows you to other browsers.</td></tr>
     <tr><td>You turn on <b>product emails</b> (consent)</td><td>Your email address</td><td>The AIO platform and our email provider</td><td>To tell you when you have used most or all of your daily allowance.</td></tr>
@@ -58,7 +58,7 @@
   <ul>
     <li>In your browser: until you delete it.</li>
     <li>Your AIO workspace copy: until you delete it (⚙ Settings → Your data → Delete my data on AIO).</li>
-    <li>Daily usage counts: kept so the allowance can be enforced and abuse prevented, then removed when no longer needed for that.</li>
+    <li>Per-request usage counts (time and number of tokens): deleted after 8 days. A daily total per account is kept to prevent abuse.</li>
     <li>Email address for product emails: only while that consent is on. It is deleted when you withdraw.</li>
   </ul>
 

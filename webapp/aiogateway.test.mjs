@@ -52,6 +52,14 @@ test("sarvaikam AI: used-up allowance pauses it until midnight UTC and Auto move
   assert.equal(new Date(cool.until).getUTCHours(), 0);
 });
 
+test("sarvaikam AI: a used-up 5-hour window pauses it until the time the server gives", () => {
+  const at = new Date(Date.now() + 2 * 3600e3).toISOString();
+  const e = aioError("sarvaikam", 429, "You've used this 5-hour Sarvaikam AI allowance (50,000 tokens). It frees up at 15:00 UTC.", at);
+  assert.equal(e.why, "credit");
+  assert.ok(Math.abs(e.coolMs - 2 * 3600e3) < 5000);
+  assert.match(e.message, /5-hour/);
+});
+
 test("sarvaikam AI: clear messages for sign-in, gateway off and tier problems", async () => {
   assert.match(aioError("sarvaikam", 401).message, /sign in again/i);
   assert.equal(aioError("sarvaikam", 401).coolMs, 60e3);

@@ -12,7 +12,7 @@ export const HF_TOKEN_PAGE = "https://huggingface.co/settings/tokens/new?ownUser
 // chosen one; `def` is used until that list is fetched.
 export const PROVIDERS = [
   { id: "sarvaikam", label: "Sarvaikam AI (via AIO)", kind: "aio", keyless: true, base: "https://app.sarvaikam.com",
-    steps: "No key needed: sign in (👤) with your AIO account. Claude with a daily allowance; the model is picked per request.",
+    steps: "No key needed: sign in (👤) with your AIO account. Claude with a usage limit per 5 hours and per week, like Claude's own plans; the model is picked per request.",
     def: { chat: "auto", code: "auto", fast: "auto" } },
   { id: "anthropic", label: "Anthropic (Claude)", kind: "anthropic", hint: "sk-ant-…",
     keyUrl: "https://platform.claude.com/settings/keys", steps: "Sign in → API keys → Create key. Paid, best for code.",
@@ -282,26 +282,28 @@ async function* bedrockStream(p, cfg, model, req, fetchFn) {
 }
 
 // Sarvaikam AI: Claude through the AIO gateway with the user's AIO sign-in. The platform's key
-// stays on the server, which also picks the model (same strategy as modelstrategy.js) and caps use per day.
+// stays on the server, which also picks the model (same strategy as modelstrategy.js) and caps use like Claude's plans:
+// a rolling 5-hour window and a weekly limit. The server says when usage frees up (resetsAt).
 const untilUtcMidnight = (now = Date.now()) => { const d = new Date(now); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - now; };
-export function aioError(id, status, msg = "") {
+export function aioError(id, status, msg = "", resetsAt = null) {
   const e = new ProviderError(id, status === 404 ? 503 : status, msg);
   const say = t => { e.message = `Sarvaikam AI: ${t}`; };
   if (status === 401) { say("your sign-in has expired. Sign in again (👤)."); e.coolMs = 60e3; }
   else if (status === 403) { say(msg || "your AIO account can't use it."); e.coolMs = 6 * 3600e3; }
   else if (status === 404) { say("it isn't turned on for AIO yet."); e.why = "down"; e.coolMs = 3600e3; }
-  else if (status === 429 && /allowance/i.test(msg)) { say(msg); e.why = "credit"; e.coolMs = untilUtcMidnight(); }
+  else if (status === 429 && /allowance/i.test(msg)) { say(msg); e.why = "credit";
+    const at = Date.parse(resetsAt ?? ""); e.coolMs = Number.isFinite(at) && at > Date.now() ? at - Date.now() : untilUtcMidnight(); }
   else if (msg) say(msg);
   return e;
 }
 
-/** Remaining daily allowance: {enabled, used, limit, remaining, resetsAt}. */
+/** The allowance that applies now: {enabled, used, limit, remaining, resetsAt, period: "5h" | "week"}. */
 export async function aioUsage(fetchFn = globalThis.fetch?.bind(globalThis), id = "sarvaikam") {
   const token = await platform.token();
   if (!token) throw aioError(id, 401);
   const r = await fetchFn(`${byId(id).base}/api/ai/usage`, { headers: { Authorization: `Bearer ${token}` } }).catch(e => { throw new ProviderError(id, 0, e.message); });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw aioError(id, r.status, j.message);
+  if (!r.ok) throw aioError(id, r.status, j.message, j.resetsAt);
   platform.onAllowance(j);
   return j;
 }
@@ -318,7 +320,7 @@ async function* aioStream(p, cfg, model, req, fetchFn) {
     });
   } catch (e) { if (req.signal?.aborted) throw e; throw new ProviderError(p.id, 0, e.message); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw aioError(p.id, r.status, j.message);
+  if (!r.ok) throw aioError(p.id, r.status, j.message, j.resetsAt);
   if (j.allowance) platform.onAllowance(j.allowance);
   let text = String(j.text ?? "");
   for (const s of (req.stop || []).filter(s => s.trim())) { const at = text.indexOf(s); if (at >= 0) text = text.slice(0, at); }   // the gateway doesn't take stop sequences
