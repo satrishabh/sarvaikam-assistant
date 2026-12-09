@@ -49,7 +49,7 @@ test("one run: steps plus the failing step's log, scrubbed and marked as data", 
 test("clear messages for no sign-in, 401, 403, 404 and network trouble", async () => {
   assert.match(await aioTools({ token: async () => null, fetchFn: fakeAio({}) }).impl.aio_whoami(), /Not signed in to AIO/);
   const t = code => aioTools({ token: async () => "t", fetchFn: fakeAio({ "/api/me": code }) }).impl.aio_whoami();
-  assert.match(await t(401), /didn't accept the sign-in/); assert.match(await t(403), /isn't allowed/);
+  assert.match(await t(401), /didn't accept the sign-in/); assert.match(await t(403), /need an approved AIO account/);
   assert.match(await aioTools({ token: async () => "t", fetchFn: fakeAio({}) }).impl.aio_run({ id: 5 }), /Not found in AIO/);
   assert.match(await aioTools({ token: async () => "t", fetchFn: async () => { throw new TypeError("Failed to fetch"); } }).impl.aio_whoami(), /waking up/);
   assert.match(await aioTools({ token: async () => "t", fetchFn: fakeAio({ "/api/me": { login: "asha", name: "Asha", accessTier: "business", roles: ["business", "community"] } }) }).impl.aio_whoami(),

@@ -30,7 +30,7 @@ export function aioTools({ token, base = AIO.api, fetchFn = globalThis.fetch?.bi
     try { r = await fetchFn(base + path, { headers: { Authorization: `Bearer ${t}`, Accept: text ? "text/plain" : "application/json" } }); }
     catch { throw new Error("Couldn't reach AIO (app.sarvaikam.com). It may be waking up from sleep: try again in a minute."); }
     if (r.status === 401) throw new Error("AIO didn't accept the sign-in. Sign out and in again; if it persists, API access may not be turned on for Sarvaikam yet (AIO docs: API-TOKENS.md).");
-    if (r.status === 403) throw new Error("Your AIO account isn't allowed to do that.");
+    if (r.status === 403) throw new Error("Your account can use Sarvaikam AI, but AIO projects need an approved AIO account. Ask an AIO admin for access (app.sarvaikam.com).");
     if (r.status === 404) throw new Error("Not found in AIO (or not one of your projects).");
     if (!r.ok) throw new Error(`AIO error ${r.status}.`);
     return text ? r.text() : r.json();
